@@ -112,6 +112,7 @@
   <local:NumberingView x:Name="NumberingPanel" Visibility="Collapsed"/>
   <local:SalesInvoiceView x:Name="SalesPanel" Visibility="Collapsed"/>
   <local:EnvelopePrintingView x:Name="EnvelopePanel" Visibility="Collapsed"/>
+  <local:CustomerLedgerView x:Name="CustomerLedgerPanel" Visibility="Collapsed"/>
   <local:SecurityAdministrationView x:Name="SecurityPanel" Visibility="Collapsed" />
   <local:SettingsView x:Name="SettingsPanel" Visibility="Collapsed"/>
   </Grid>

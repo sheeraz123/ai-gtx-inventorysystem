@@ -5,18 +5,24 @@ using GTS.Billing.Domain;
 namespace GTS.Billing.Application;
 
 public enum NumberingMaster { Years, Series }
-public enum NumberingAction { List, View, Options, Save, SetCurrent, Close, Reopen, SetDefault, Status, Preview }
+public enum NumberingAction { List, View, Options, Save, SetCurrent, Close, Reopen, SetDefault, Status, Preview, ClosingReadiness, ClosingHistory, ClosingPositions }
 public sealed record NumberingChoice(Guid Id,string Label);
 public sealed record DocumentTypeChoice(string Code,string Label);
 public static class DocumentTypes
 {
+    public const string CustomerReceipt="CUSTOMER_RECEIPT";
+    public const string CustomerAdvanceRefund="CUSTOMER_ADVANCE_REFUND";
+    public const string CustomerDebitAdjustment="CUSTOMER_DEBIT_ADJUSTMENT";
+    public const string CustomerCreditAdjustment="CUSTOMER_CREDIT_ADJUSTMENT";
     // TaxInvoice is the existing stored identity. Keep it stable for prior series.
     public static IReadOnlyList<DocumentTypeChoice> All {get;}=
     [
         new("TaxInvoice","Sales Tax Invoice"),new("BILL_OF_SUPPLY","Bill of Supply"),new("PROFORMA","Proforma Invoice"),
         new("QUOTATION","Quotation"),new("DELIVERY_CHALLAN","Delivery Challan"),new("SALES_CREDIT_NOTE","Sales Credit Note"),
         new("SALES_DEBIT_NOTE","Sales Debit Note"),new("PURCHASE_INVOICE","Purchase Invoice"),new("PURCHASE_RETURN","Purchase Return"),
-        new("STOCK_ADJUSTMENT","Stock Adjustment"),new("PRODUCTION_DOCUMENT","Production Document")
+        new("STOCK_ADJUSTMENT","Stock Adjustment"),new("PRODUCTION_DOCUMENT","Production Document"),
+        new(CustomerReceipt,"Customer Receipt"),new(CustomerAdvanceRefund,"Customer Advance Refund"),
+        new(CustomerDebitAdjustment,"Customer Debit Adjustment"),new(CustomerCreditAdjustment,"Customer Credit Adjustment")
     ];
     public static string Label(string code)=>All.FirstOrDefault(x=>x.Code==code)?.Label??code;
 }
@@ -27,10 +33,14 @@ public sealed record NumberingEntry(Guid Id=default,long Version=0,string Code="
     bool Used=false,string? YearLabel=null,DateTime? CreatedUtc=null,DateTime? UpdatedUtc=null,
     DateTime? ClosedUtc=null,DateTime? ReopenedUtc=null,string? Reason=null,string? Details=null);
 public sealed record NumberingRequest(NumberingMaster Master,NumberingAction Action,Guid? Company=null,Guid? Id=null,
-    string? Search=null,bool? Active=null,NumberingEntry? Entry=null);
+    string? Search=null,bool? Active=null,NumberingEntry? Entry=null,ClosingReadinessRequest? Closing=null,
+    FormalCloseCommand? FormalClose=null,FormalReopenCommand? FormalReopen=null,
+    ClosingHistoryRequest? History=null,ClosingPositionsRequest? Positions=null);
 public sealed record NumberingResult(CompanyOutcome Outcome,Guid? Company=null,string? Message=null,
     IReadOnlyList<NumberingEntry>? Rows=null,NumberingEntry? Detail=null,IReadOnlyList<NumberingChoice>? Years=null,
-    IReadOnlyList<NumberingChoice>? Registrations=null,string? Preview=null,string? CurrentYear=null);
+    IReadOnlyList<NumberingChoice>? Registrations=null,string? Preview=null,string? CurrentYear=null,
+    ClosingReadiness? Readiness=null,FinancialYearLifecycleResult? Lifecycle=null,
+    ClosingHistoryPage? History=null,ClosingPositionsPage? Positions=null);
 
 public sealed record FinalizeDocumentNumberRequest(Guid FinancialYearId,Guid RegistrationId,string DocumentType,
     Guid? SeriesId,DateOnly DocumentDate,Guid DocumentId,Guid CompanyId,long DraftVersion,string Confirmation);

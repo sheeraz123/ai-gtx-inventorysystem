@@ -27,7 +27,7 @@ public sealed class SalesInvoiceStore(DevelopmentDatabase database,ILogger<Sales
             bool Can(string permission)=>admin || grants!.Contains("SalesInvoice."+permission);
             if(!Can("View") || !Can("ViewFinancials") || request.Action==SalesAction.Save && !Can(request.Id.HasValue?"EditDraft":"Create") ||
                 request.Action==SalesAction.DeleteDraft && !Can("DeleteDraft") ||
-                request.Action==SalesAction.CancelInvoice && !Can("CancelInvoice") ||
+                request.Action is SalesAction.CancelInvoice or SalesAction.PreviewCancellation && !Can("CancelInvoice") ||
                 request.Action is SalesAction.Finalize or SalesAction.PrepareFinalization && !Can("Finalize") ||
                 request.Action is SalesAction.Print or SalesAction.PrintToPdf && !Can("Print") ||
                 request.Action==SalesAction.PrintToPdf && !Can("ExportPdf") ||
@@ -36,7 +36,8 @@ public sealed class SalesInvoiceStore(DevelopmentDatabase database,ILogger<Sales
             bool Granted(string permission)=>admin || grants!.Contains(permission);
             var canEditProduct=Granted("Product.View") && Granted("Product.Edit");
             var work=new CompanySalesInvoices(db,company,actor.UserId,actor.Username,canEditProduct && Granted("Product.PricingEdit"),
-                canEditProduct && Granted("GstRate.Assign"),settings);
+                canEditProduct && Granted("GstRate.Assign"),settings,
+                Granted("CustomerAllocation.View") && Granted("CustomerAllocation.Reverse"));
             var result=await work.RunAsync(request,ct);
             if(request.Action==SalesAction.Finalize ||
                 request.Action is SalesAction.Save or SalesAction.Print or SalesAction.PrintToPdf or SalesAction.DeleteDraft or SalesAction.CancelInvoice &&
@@ -66,7 +67,7 @@ public sealed class SalesInvoiceStore(DevelopmentDatabase database,ILogger<Sales
 }
 
 internal sealed class CompanySalesInvoices(BillingDbContext db,Company company,Guid actor,string username,bool canFillMrp,bool canLinkTax,
-    SettingsStore? settings)
+    SettingsStore? settings,bool canReleaseAllocations=false)
 {
     private IQueryable<SalesInvoice> Invoices=>db.Set<SalesInvoice>().Where(x=>x.CompanyId==company.Id);
     private IQueryable<FinancialYear> Years=>db.Set<FinancialYear>().Where(x=>x.CompanyId==company.Id);
@@ -82,7 +83,7 @@ internal sealed class CompanySalesInvoices(BillingDbContext db,Company company,G
         if(request.Action==SalesAction.List) return await List(request,ct);
         if(request.Action==SalesAction.CustomerAddresses) return await CustomerAddressesAsync(request.Customer,ct);
         var row=await Invoices.SingleOrDefaultAsync(x=>x.Id==request.Id,ct);
-        if(request.Action is SalesAction.DeleteDraft or SalesAction.CancelInvoice)
+        if(request.Action is SalesAction.DeleteDraft or SalesAction.CancelInvoice or SalesAction.PreviewCancellation)
             return await ChangeStatusAsync(row,request,ct);
         if(request.Action is SalesAction.PrintPreview or SalesAction.Print or SalesAction.PrintToPdf)
         {
@@ -211,13 +212,73 @@ internal sealed class CompanySalesInvoices(BillingDbContext db,Company company,G
             return new(CompanyOutcome.Success,company.Id);
         }
         if(row.LedgerId is not Guid ledgerId) return Invalid("Only issued invoices can be cancelled.");
-        var reason=request.CancellationReason?.Trim();
-        if(string.IsNullOrWhiteSpace(reason) || reason.Length>250 || reason.Any(char.IsControl))
+        var preview=request.Action==SalesAction.PreviewCancellation;
+        var reason=request.CancellationReason?.Trim()??"";
+        if(!preview && (string.IsNullOrWhiteSpace(reason) || reason.Length>250 || reason.Any(char.IsControl)))
             return Invalid("Enter a cancellation reason of up to 250 characters on a single line.");
         var ledger=await db.Set<DocumentNumberLedger>().SingleOrDefaultAsync(x=>x.CompanyId==company.Id && x.Id==ledgerId,ct);
+        if(ledger?.Status=="Cancelled")
+        {
+            var existing=await db.Set<CustomerLedgerEntry>().SingleOrDefaultAsync(x=>x.CompanyId==company.Id &&
+                x.Source=="InvoiceReversal" && x.DocumentId==row.Id,ct);
+            return !preview && existing?.Notes==reason?new(CompanyOutcome.Success,company.Id,Row:Describe(row,"","") with {Cancelled=true}):
+                Invalid("This invoice has already been cancelled.");
+        }
         if(ledger is not {Status:"Issued"}) return Invalid("This invoice is no longer issued.");
+        var snapshotJson=await db.Set<InvoiceSnapshot>().Where(x=>x.CompanyId==company.Id && x.LedgerId==ledgerId)
+            .Select(x=>x.SnapshotJson).SingleOrDefaultAsync(ct);
+        if(snapshotJson is null || JsonSerializer.Deserialize<SalesInvoiceSnapshot>(snapshotJson) is not { } snapshot ||
+            snapshot.Number!=row.Number || snapshot.Draft.CustomerId!=row.CustomerId ||
+            snapshot.Draft.YearId!=row.FinancialYearId || snapshot.Draft.Date!=row.Date || snapshot.Amounts.Total!=row.Total)
+            return Invalid("Cancellation is blocked because the issued invoice snapshot could not be verified. Ask an administrator to reconcile the invoice record.");
+        var posting=new CustomerLedgerPosting(db,company.Id,actor);
+        var original=await posting.Entries.SingleOrDefaultAsync(x=>x.Source=="Invoice" && x.DocumentId==row.Id,ct);
+        if(original is null)
+            return Invalid($"Pre-ledger invoice {row.Number} ({row.Date:dd MMM yyyy}, ₹{row.Total:N2}) has no original debit. " +
+                "Open its finalized snapshot and reconcile the amount against prior books and GST records. An approved reconciliation is required before cancellation.");
+        if(original.CustomerId!=row.CustomerId || original.FinancialYearId!=row.FinancialYearId ||
+            original.EffectiveDate!=row.Date || original.Reference!=row.Number ||
+            original.DebitMinor/100m!=snapshot.Amounts.Total || original.CreditMinor!=0)
+            return Invalid("The posted debit does not match the issued invoice. Ask an administrator to reconcile both records.");
+        if(!string.IsNullOrWhiteSpace(snapshot.Draft.EntryDetails?.Ern) || !string.IsNullOrWhiteSpace(ReadDraft(row).EntryDetails?.Ern))
+            return Invalid("This invoice records an E.R.N. External GST cancellation cannot be verified in GTS. Resolve it through the applicable external workflow first.");
+        if(!preview && !request.ConfirmedNoExternalGstRegistration)
+            return Invalid("Confirm this invoice was never registered or reported externally. If its GST status is unknown, verify it before cancelling.");
+        var date=DateOnly.FromDateTime(DateTime.Today);
+        if(!await Years.AnyAsync(x=>x.Id==original.FinancialYearId && x.Status=="Open" && x.Start<=date && x.End>=date,ct)
+           || date<original.EffectiveDate)
+            return Invalid("The cancellation date must be on or after the invoice date and within its open financial year.");
+        var allocations=new CustomerAllocationStore(db,company.Id,actor);
+        var release=await allocations.PreviewReleaseAsync(null,date,ct,invoice:row.Id);
+        if(release.Active.Length>0 && !canReleaseAllocations)
+            return Invalid("Allocation reversal permission is required to cancel this allocated invoice.");
+        var fundIds=release.Active.Select(x=>x.RecognitionId).Distinct().ToArray();
+        if(await allocations.Events.AnyAsync(x=>x.EffectiveDate>date &&
+            (x.InvoiceId==row.Id || fundIds.Contains(x.RecognitionId)),ct) ||
+            await posting.Entries.AnyAsync(x=>x.OriginalId.HasValue && fundIds.Contains(x.OriginalId.Value) && x.EffectiveDate>date,ct))
+            return Invalid("Later financial activity prevents a safe release of these allocations.");
+        var active=release.Preview.Lines??[];
+        var advance=await allocations.AvailableAsync(original.CustomerId,date,ct)+active.Sum(x=>x.Amount);
+        var confirmation=CustomerAllocationStore.Fingerprint(new {row.Id,date,advance,release.Preview.Confirmation});
+        if(preview) return new(CompanyOutcome.Success,company.Id,Cancellation:new(
+            company.DisplayName??company.LegalName,snapshot.Customer.LegalName,row.Number??"",snapshot.Amounts.Total,
+            original.DebitMinor/100m,date,active,advance,confirmation));
+        if(request.Confirmation!=confirmation) return Invalid("The cancellation or advance changed. Review a fresh preview.");
+        if(release.Active.Length>0)
+        {
+            if(await allocations.Events.AnyAsync(x=>x.OperationId==row.Id,ct))
+                return Invalid("The cancellation operation ID is already in use.");
+            var now=DateTime.UtcNow;
+            for(var index=0;index<release.Active.Length;index++)
+                allocations.StageReversal(release.Active[index],row.Id,index+1,original.FinancialYearId,date,
+                    release.Amounts[index],"InvoiceCancellation",confirmation,reason,now);
+            await db.SaveChangesAsync(ct);
+        }
+        if(await posting.StageAsync(posting.Reverse(original,date,reason),ct) is null)
+            return Invalid("A different cancellation posting already exists.");
         ledger.Status="Cancelled";
         Audit(row.Id,"Cancelled",reason);
+        Audit(row.Id,"CancellationExternalGstStatusConfirmed","Operator confirmed no external GST registration or reporting.");
         return new(CompanyOutcome.Success,company.Id,Row:Describe(row,"","") with {Cancelled=true});
     }
 
@@ -638,12 +699,25 @@ internal sealed class CompanySalesInvoices(BillingDbContext db,Company company,G
         if(format is null || sequence<1 || sequence>format.Maximum)
         {Audit(row.Id,"FinalizationRejected");return Invalid("The series format or next sequence is unavailable. Review Document Series Master.");}
         var number=format.Render(sequence);
+        var now=DateTime.UtcNow;
+        var posting=new CustomerLedgerPosting(db,company.Id,actor);
+        if(await posting.ActiveOpenings.AnyAsync(x=>x.CustomerId==draft.CustomerId && x.EffectiveDate>draft.Date,ct))
+        {
+            Audit(row.Id,"FinalizationRejected");
+            return Invalid("The invoice date precedes a posted customer opening balance. Reconcile the opening cutoff first.");
+        }
+        var posted=await posting.StageAsync(new CustomerLedgerEntry
+        {
+            CompanyId=company.Id,CustomerId=draft.CustomerId!.Value,FinancialYearId=year.Id,
+            Source="Invoice",DocumentId=row.Id,EffectiveDate=draft.Date,PostedUtc=now,ActorId=actor,
+            DebitMinor=CustomerLedgerPosting.ToMinor(snapshot.Amounts.Total),Reference=number
+        },ct);
+        if(posted is null) return Invalid("A different ledger posting already exists for this invoice.");
         var ledger=new DocumentNumberLedger {CompanyId=company.Id,SeriesId=series.Id,FinancialYearId=year.Id,
             GstRegistrationId=series.GstRegistrationId,Sequence=sequence,CompleteNumber=number};
         if(counter is null) db.Add(new NumberCounter {CompanyId=company.Id,SeriesId=series.Id,FinancialYearId=year.Id,NextNumber=checked(sequence+1)});
         else counter.NextNumber=checked(sequence+1);
         db.Add(ledger);
-        var now=DateTime.UtcNow;
         snapshot=snapshot with {Number=number,FinancialYearCode=year.Code,DocumentSeriesCode=series.Code,
             Customer=snapshot.Customer with {CapturedUtc=now},
             Seller=snapshot.Seller with {Presentation=snapshot.Seller.Presentation with {CapturedUtc=now}}};

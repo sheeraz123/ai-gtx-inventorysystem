@@ -25,7 +25,7 @@ public static class ConfigurationModule
     private static readonly (string Id,string Name)[] MenuItems=
     [
         ("master","Master"),("transactions","Transactions"),("administration","Administration"),("reports","Reports"),
-        ("printing","Printing"),("envelope-printing","Envelope Printing"),
+        ("printing","Printing"),("envelope-printing","Envelope Printing"),("customer-ledger","Customer Ledger"),
         ("company","Company Master"),("customer","Customer Master"),("category","Product Category Master"),
         ("product","Product / Item Master"),("unit","Unit Master"),("brand","Brand Master"),("hsnsac","HSN/SAC Master"),
         ("tax","GST Rate Master"),("taxassignments","Classification rate assignments"),("financialyear","Financial Year Master"),
@@ -87,7 +87,8 @@ public static class ConfigurationModule
     ];
 
     public static bool IsAdministrative(SettingDefinition setting)=>
-        setting.Key.StartsWith("Configuration.",StringComparison.Ordinal) || setting.Section==SalesFormConfiguration.Section;
+        setting.Key.StartsWith("Configuration.",StringComparison.Ordinal) || setting.Section==SalesFormConfiguration.Section ||
+        setting.Section==SettingsRegistry.RefundAdjustmentPolicies;
 
     public static string MenuCaption(ResolvedSettings settings,string id,string fallback)=>
         settings.Text($"Configuration.Menu.{id}.Caption","") is {Length:>0} caption?caption:fallback;

@@ -18,8 +18,23 @@ public sealed partial class NumberingViewModel(NumberingService service):Observa
     public bool ShowSeries=>master==NumberingMaster.Series;
     public string Title=>ShowSeries?Label("SeriesTitle","Document Series Master"):Label("YearTitle","Financial Year Master");
     public string PrimaryAction=>ShowSeries?"Set default":"Set current";
-    public string StatusAction=>ShowSeries?(Selected?.Entry.Active==false?"Activate":"Deactivate"):
-        Selected?.Entry.Open==false?"Reopen year":"Close year";
+    public string StatusAction=>ShowSeries?(Selected?.Entry.Active==false?"Activate":"Deactivate"):"Closing and history";
+    private FinancialYearClosingWindow? closingWindow;
+    private readonly Dictionary<(Guid Company, Guid Year),NumberingRequest> pendingLifecycle=[];
+    private int lifecycleSession;
+    public Func<string>? CompanyCaption { get; set; }
+    public void EndClosingSession()
+    {
+        lifecycleSession++;
+        pendingLifecycle.Clear();
+        closingWindow?.InvalidateScope();
+    }
+    public async Task OpenClosingForYearAsync(Guid id)
+    {
+        if(ShowSeries || !CanBrowse()) return;
+        Selected=Rows.FirstOrDefault(x=>x.Entry.Id==id);
+        if(CanStatus()) await StatusAsync();
+    }
     public IReadOnlyList<CatalogFilter> Statuses=>ShowSeries?[new("All statuses",null),new("Active",true),new("Inactive",false)]:
         [new("All statuses",null),new("Open",true),new("Closed",false)];
 
@@ -40,19 +55,22 @@ public sealed partial class NumberingViewModel(NumberingService service):Observa
     private bool CanPreview()=>ShowSeries && CanView();
     private bool CanPrimary()=>CanView() && (ShowSeries?Selected!.Entry.Active && Has("SetDefault"):
         Selected!.Entry.Open && Has("SetCurrent"));
-    private bool CanStatus()=>CanView() && Has(ShowSeries?"StatusChange":Selected!.Entry.Open?"Close":"Reopen");
+    private bool CanStatus()=>CanView() && (ShowSeries?Has("StatusChange"):
+        access.Allows("CustomerLedger.View") && access.Allows("CustomerLedger.ViewFinancials"));
 
     public void SetAccess(AccessSnapshot value)
     {
         if(access.EquivalentTo(value)) return;
         var changed=access.CurrentCompanyId!=value.CurrentCompanyId;
         access=value;
+        closingWindow?.InvalidateScope();
         if(changed || !Has("View")) Clear();
         Notify();
     }
     public void RefreshDisplay()=>OnPropertyChanged(nameof(Title));
     public void Clear()
     {
+        closingWindow?.InvalidateScope();
         generation++;loaded=false;search.Cancel();company=null;
         Rows=[];Selected=null;CurrentYear="";Message="";Notify();
     }
@@ -156,30 +174,33 @@ public sealed partial class NumberingViewModel(NumberingService service):Observa
     private async Task StatusAsync()
     {
         if(Selected is not {Entry:var row}) return;
-        if(!ShowSeries && !row.Open)
+        if(!ShowSeries)
         {
             if(company is not Guid current) return;
-            var version=generation;
-            var dialog=new MeasureEditorDialog("Reopen "+row.Code,false);
-            var reason=dialog.Text("Reason *","",500);
-            var reopened=false;
-            dialog.Save(async ()=>
-            {
-                if(version!=generation) return "The company or session changed.";
-                var result=await SendAsync(new(master,NumberingAction.Reopen,current,row.Id,Entry:row with{Reason=reason.Text}));
-                reopened=Accept(result);
-                return reopened?null:Message;
-            });
+            var scope=(current,row.Id);
+            var session=lifecycleSession;
+            var dialog=new FinancialYearClosingWindow(current,CompanyCaption?.Invoke() ?? "Current company",row,
+                Has("Close"),Has("Reopen"),async request=>
+                {
+                    var result=await SendAsync(request);
+                    if(result.Outcome==CompanyOutcome.SessionRequired) Accept(result);
+                    return result;
+                },()=>session==lifecycleSession?pendingLifecycle.GetValueOrDefault(scope):null,request=>
+                {
+                    if(session!=lifecycleSession) return;
+                    if(request is null) pendingLifecycle.Remove(scope);
+                    else pendingLifecycle[scope]=request;
+                });
+            closingWindow=dialog;
             Busy=true;
             try {dialog.ShowDialog();}
-            finally {Busy=false;}
-            if(reopened) await RefreshAsync();
+            finally {closingWindow=null;Busy=false;}
+            if(dialog.Changed) await RefreshAsync();
             return;
         }
-        var prompt=ShowSeries?(row.Active?"Deactivate the series? Its ledger and counters will remain.":"Activate this series?"):
-            Label("ClosedWarning","Close this financial year administratively? New document numbers will be blocked.");
+        var prompt=row.Active?"Deactivate the series? Its ledger and counters will remain.":"Activate this series?";
         if(MessageBox.Show(prompt,Title,MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
-        await ChangeAsync(ShowSeries?NumberingAction.Status:NumberingAction.Close,flip:ShowSeries);
+        await ChangeAsync(NumberingAction.Status,flip:true);
     }
 
     private async Task ChangeAsync(NumberingAction action,bool flip=false)

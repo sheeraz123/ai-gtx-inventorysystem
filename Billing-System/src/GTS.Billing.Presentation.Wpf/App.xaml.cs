@@ -83,7 +83,22 @@ public partial class App : System.Windows.Application
             var smoke = args.Contains("--smoke-test");
             var recovery = args is ["--complete-unit-brand-recovery", _] ? args[1] : null;
             string? path = null;
-            for (var i = 0; recovery is null && i < args.Length; i++)
+            DevelopmentUpgradeTarget? receiptUpgrade = null;
+            string? phase3Recovery = null;
+            if (args is ["--restore-customer-refund-adjustments", "--expected-database", var restorePath, "--installation-id", var restoreId, "--backup-folder", var folder] &&
+                Path.IsPathFullyQualified(restorePath) && Guid.TryParseExact(restoreId, "D", out var recoverId))
+            {
+                phase3Recovery = folder;
+                receiptUpgrade = new(restorePath, recoverId, RefundAdjustments:true);
+            }
+            if (args is ["--upgrade-customer-receipts" or "--upgrade-customer-refund-adjustments" or "--upgrade-outgoing-refund-identity" or "--upgrade-financial-year-closing", "--expected-database", var databasePath, "--installation-id", var installationId] &&
+                Path.IsPathFullyQualified(databasePath) && Guid.TryParseExact(installationId, "D", out var id) && id != Guid.Empty)
+            {
+                receiptUpgrade = new(databasePath, id, RefundAdjustments: args[0] == "--upgrade-customer-refund-adjustments",
+                    OutgoingRefundIdentity: args[0] == "--upgrade-outgoing-refund-identity",
+                    FinancialYearClosing: args[0] == "--upgrade-financial-year-closing");
+            }
+            for (var i = 0; receiptUpgrade is null && recovery is null && i < args.Length; i++)
             {
                 if (args[i] == "--database" && i + 1 < args.Length)
                     path = args[++i];
@@ -102,10 +117,85 @@ public partial class App : System.Windows.Application
                 throw new InvalidOperationException("Invalid protected development policy.");
             var selectedPath = DatabasePathPolicy.Select(builder.Configuration["DevelopmentDatabase:Path"], path,
                 TestAllowExplicitOverrides ?? allowOverrides, initialize);
+            if (receiptUpgrade is not null && string.IsNullOrWhiteSpace(selectedPath))
+                throw new InvalidOperationException("A protected development database configuration is required for controlled maintenance.");
+            // Dedicated maintenance owns only the database service and the tracked operation lifetime.
+            var maintenanceLocation = new ConfiguredDatabaseLocation(selectedPath);
+            if (receiptUpgrade is not null)
+            {
+                startupStage = "database verification";
+                var maintenance = new DevelopmentDatabaseMaintenance(new DevelopmentDatabase(maintenanceLocation), maintenanceLocation);
+                if (phase3Recovery is not null)
+                {
+                    await lifetime.RunAsync(token => Task.Run(() => maintenance.InspectPhase3RecoveryAsync(receiptUpgrade, phase3Recovery, token), token));
+                    var restore = MessageBox.Show($"{receiptUpgrade.DatabasePath}\nInstallation ID: {receiptUpgrade.InstallationId:D}\nVerified backup: {phase3Recovery}\n\nRestore the original 23-migration baseline? The partial installation will be preserved first.",
+                        "GTS Phase 3 Backup Restoration", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+                    if (restore == MessageBoxResult.Yes && !lifetime.IsStopping)
+                    {
+                        startupStage = "database recovery";
+                        string? evidence = null;
+                        await lifetime.RunAsync(async token => evidence = await Task.Run(() => maintenance.RestorePhase3BackupAsync(receiptUpgrade, phase3Recovery, token), token));
+                        if (!lifetime.IsStopping)
+                            MessageBox.Show($"Restoration verified.\nEvidence: {evidence}", "GTS Phase 3 Backup Restoration", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                    await RequestShutdownAsync(0);
+                    return;
+                }
+                IReadOnlyList<string> pending = [];
+                await lifetime.RunAsync(token => Task.Run(async () =>
+                    pending = await maintenance.GetReviewedPendingAsync(token, receiptUpgrade), token));
+                SafeDiagnostics.Record("database-upgrade-required", "Information");
+                var targetDetails = $"{receiptUpgrade.DatabasePath}\nInstallation ID: {receiptUpgrade.InstallationId:D}\n\n";
+                var approved = receiptUpgrade.FinancialYearClosing
+                    ? MessageBox.Show(targetDetails + "Current baseline: 31 migrations. Expected final count: 32.\n" +
+                        string.Join("\n", pending) + "\n\nThis schema-only upgrade requires a verified database and installation-marker backup. " +
+                        "Existing records must be preserved. A failure can require separately authorized recovery. Proceed?",
+                        "GTS Financial Year Closing Upgrade", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes
+                    : receiptUpgrade.OutgoingRefundIdentity
+                    ? MessageBox.Show(targetDetails + "Current baseline: 30 migrations. Expected final count: 31.\n" +
+                        string.Join("\n", pending) + "\n\nA verified database and installation-marker backup is required. " +
+                        "Existing financial records must be preserved. A failure can require separately authorized recovery. Proceed?",
+                        "GTS Outgoing Refund Identity Upgrade", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes
+                    : receiptUpgrade.RefundAdjustments
+                    ? MessageBox.Show(targetDetails + "Current baseline: 20261124000800_ReceiptDocumentIdentity (23 migrations).\n" +
+                        string.Join("\n", pending) + "\n\nExpected final count: 30. A verified database and installation-marker backup is required. " +
+                        "Existing financial records must be preserved. A failure can require authorized recovery. Proceed?",
+                        "GTS Customer Ledger Phase 3 Upgrade", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes
+                    : ConfirmDatabaseUpgrade(pending, targetDetails);
+                if (lifetime.IsStopping) return;
+                if (approved)
+                {
+                    startupStage = "database update";
+                    SafeDiagnostics.Record("database-upgrade-started", "Information");
+                    DevelopmentUpgradeReceipt? completed = null;
+                    await lifetime.RunAsync(async token =>
+                        completed = await Task.Run(() => maintenance.ApplyReviewedAsync(pending, token, receiptUpgrade), token));
+                    SafeDiagnostics.Record("database-upgrade-completed", "Information");
+                    if ((receiptUpgrade.RefundAdjustments || receiptUpgrade.OutgoingRefundIdentity || receiptUpgrade.FinancialYearClosing) &&
+                        completed is not null && !lifetime.IsStopping)
+                        MessageBox.Show($"Upgrade verified.\nBackup: {completed.BackupPath}\nReceipt: {completed.EvidencePath}",
+                            receiptUpgrade.FinancialYearClosing ? "GTS Financial Year Closing Upgrade" : "GTS Customer Ledger Phase 3 Upgrade",
+                            MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                else
+                    SafeDiagnostics.Record("database-upgrade-cancelled", "Information");
+
+                await RequestShutdownAsync(0);
+                return;
+            }
+            if (recovery is not null)
+            {
+                startupStage = "database update";
+                var maintenance = new DevelopmentDatabaseMaintenance(new DevelopmentDatabase(maintenanceLocation), maintenanceLocation);
+                await lifetime.RunAsync(token => Task.Run(() => maintenance.CompleteUnitBrandRecoveryAsync(recovery, token), token));
+                SafeDiagnostics.Record("database-upgrade-completed", "Information");
+                await RequestShutdownAsync(0);
+                return;
+            }
             builder.Logging.ClearProviders();
             builder.Logging.AddConfiguration(builder.Configuration.GetSection("Logging"));
             builder.Logging.AddProvider(new SafeDiagnostics());
-            builder.Services.AddSingleton<IDatabaseLocation>(new ConfiguredDatabaseLocation(selectedPath));
+            builder.Services.AddSingleton<IDatabaseLocation>(maintenanceLocation);
             builder.Services.AddSingleton(lifetime);
             builder.Services.AddSingleton<IApplicationOperationCoordinator>(sp => sp.GetRequiredService<ApplicationLifetime>());
             builder.Services.AddSingleton<DevelopmentDatabase>();
@@ -123,7 +213,7 @@ public partial class App : System.Windows.Application
             builder.Services.AddSingleton<CompanyPresentationService>();
             builder.Services.AddSingleton<CompanyViewModel>();
             builder.Services.AddSingleton<ICustomerStore, CustomerStore>();
-            builder.Services.AddSingleton<ICustomerFinancialSource, UnconfiguredCustomerFinancialSource>();
+            builder.Services.AddSingleton<ICustomerFinancialSource>(services=>services.GetRequiredService<CustomerLedgerStore>());
             builder.Services.AddSingleton<CustomerService>();
             builder.Services.AddSingleton<CustomerViewModel>();
             builder.Services.AddSingleton<IProductCatalogStore, ProductCatalogStore>();
@@ -148,6 +238,9 @@ public partial class App : System.Windows.Application
             builder.Services.AddSingleton<EnvelopePrintingService>();
             builder.Services.AddSingleton<GTS.Billing.Printing.EnvelopePrintService>();
             builder.Services.AddSingleton<EnvelopePrintingViewModel>();
+            builder.Services.AddSingleton<CustomerLedgerStore>();
+            builder.Services.AddSingleton<ICustomerLedgerStore>(services=>services.GetRequiredService<CustomerLedgerStore>());
+            builder.Services.AddSingleton<CustomerLedgerService>();
             builder.Services.AddSingleton<ISecurityAdministrationStore, SecurityAdministrationStore>();
             builder.Services.AddSingleton<SecurityAdministrationService>();
             builder.Services.AddSingleton<SecurityAdministrationViewModel>();
@@ -162,13 +255,6 @@ public partial class App : System.Windows.Application
             builder.Services.AddSingleton<MainWindow>();
             host = builder.Build();
             await lifetime.RunAsync(token => host.StartAsync(token));
-            if (recovery is not null)
-            {
-                startupStage = "database update";
-                var maintenance = host.Services.GetRequiredService<DevelopmentDatabaseMaintenance>();
-                await lifetime.RunAsync(token => Task.Run(() => maintenance.CompleteUnitBrandRecoveryAsync(recovery, token), token));
-                SafeDiagnostics.Record("database-upgrade-completed", "Information");
-            }
             if (initialize || configured)
             {
                 startupStage = "database verification";
@@ -189,9 +275,7 @@ public partial class App : System.Windows.Application
                     if (pending.Count > 0)
                     {
                         SafeDiagnostics.Record("database-upgrade-required", "Information");
-                        var approved = MessageBox.Show("A reviewed development database update is required:\n\n" +
-                            string.Join("\n", pending) + "\n\nGTS will first create and verify a safety backup, then check that your existing accounts and records are preserved.\n\nKeep the application open until verification finishes. Update now?",
-                            "GTS Billing — database update required", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+                        var approved = ConfirmDatabaseUpgrade(pending);
                         if (lifetime.IsStopping) return;
                         if (!approved) { await RequestShutdownAsync(0); return; }
                         startupStage = "database update";
@@ -231,6 +315,12 @@ public partial class App : System.Windows.Application
             await RequestShutdownAsync(1);
         }
     }
+
+    private static bool ConfirmDatabaseUpgrade(IReadOnlyList<string> pending, string targetDetails = "") =>
+        MessageBox.Show("A reviewed development database update is required:\n\n" + targetDetails +
+            string.Join("\n", pending) + "\n\nGTS will first create and verify a safety backup, then check that your existing accounts and records are preserved.\n\nKeep the application open until verification finishes. Update now?",
+            "GTS Billing — database update required", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+
     private async void RunSmoke(MainWindow window, AuthenticationViewModel auth)
     {
         try

@@ -6,7 +6,7 @@ namespace GTS.Billing.Presentation.Wpf;
 
 public sealed record PlannedModule(string Code, string Title)
 {
-    public string Status => Code is "dashboard" or "company" or "customer" or "category" or "product" or "unit" or "brand" or "hsnsac" or "tax" or "taxassignments" or "financialyear" or "documentseries" or "invoice" or "users" or "settings" ? "Available" : "Planned";
+    public string Status => Code is "dashboard" or "company" or "customer" or "category" or "product" or "unit" or "brand" or "hsnsac" or "tax" or "taxassignments" or "financialyear" or "documentseries" or "invoice" or "customer-ledger" or "users" or "settings" ? "Available" : "Planned";
     public string Description => Status == "Available" ? Title : $"{Title} is planned. No business workflow is implemented for this module.";
     public string Caption=>Code switch
     {
@@ -70,7 +70,7 @@ public sealed class ShellViewModel : ObservableObject
         new("proforma", "Proforma Invoice"), new("invoice", "Sales Invoice"), new("retail", "Retail Invoice"),
         new("credit", "Credit Note"), new("debit", "Debit Note"), new("reports", "Reports"),
         new("users", "User Management"), new("backup", "Backup and Restore"), new("settings", "Settings"),
-        new("envelope-printing","Envelope Printing")
+        new("envelope-printing","Envelope Printing"),new("customer-ledger","Customer Ledger")
     });
     private PlannedModule selectedModule;
     public Func<PlannedModule, bool>? NavigationGuard { get; set; }
@@ -111,6 +111,19 @@ public sealed class ShellViewModel : ObservableObject
     public bool HasTransactions=>TransactionMenu.Count>0;
     public bool HasAdministration=>AdministrationMenu.Count>0;
     public bool CanSeeReports=>CanNavigate(Reports);
+    public bool CanAccessLedgerSection(string permission)=>access.Allows("CustomerLedger."+permission);
+    public bool CanAccessReceiptDrafts=>access.Allows("CustomerReceipt.View");
+    public bool CanAccessRefunds=>access.Allows("CustomerRefund.View");
+    public bool CanAccessFinancialHistory=>access.Allows("RefundAdjustmentHistory.View");
+    public bool CanAccessAdjustments=>access.Allows("CustomerAdjustment.View");
+    public bool CanAccessAdjustmentReversalApprovals=>access.Allows("CustomerAdjustmentReversal.View") &&
+        access.Allows("CustomerAdjustmentReversal.ViewApprovals");
+    public bool CanAccessAdjustmentApprovals=>CanAccessAdjustments && access.Allows("CustomerAdjustment.ViewApprovals");
+    public bool CanAccessCheques=>access.Allows("CustomerCheque.View") || access.Allows("CustomerRefundInstrument.View");
+    public bool CanAccessReceiptHistory=>access.Allows("CustomerReceipt.ViewHistory") && access.Allows("CustomerReceipt.ViewPosted");
+    public bool CanAccessAllocations=>access.Allows("CustomerAllocation.View") &&
+        (access.Allows("CustomerAllocation.ViewHistory") ||
+         access.Allows("CustomerAllocation.ViewAdvance") && access.Allows("CustomerAllocation.ViewOutstanding"));
     public bool CanNavigate(PlannedModule module)=>access.CanNavigate(module.Code) && MenuVisible(module.Code) &&
         (!masters.Any(entry=>entry.Module==module) || MenuVisible("master")) &&
         (!transactions.Any(entry=>entry.Module==module) || MenuVisible("transactions")) &&
@@ -166,7 +179,7 @@ public sealed class ShellViewModel : ObservableObject
         DatabaseStatus = databaseStatus;
         NavigateCommand = new RelayCommand<PlannedModule>(module => { if (module is not null && CanNavigate(module)) SelectedModule = module; });
         masters = MenuEntries("company", "customer", "category", "product", "unit", "brand", "hsnsac", "tax", "taxassignments", "financialyear", "documentseries", "price", "payment");
-        transactions = MenuEntries("quotation", "proforma", "invoice", "retail", "credit", "debit");
+        transactions = MenuEntries("quotation", "proforma", "invoice", "customer-ledger", "retail", "credit", "debit");
         printing = MenuEntries("envelope-printing");
         administration = MenuEntries("users", "backup", "settings");
     }

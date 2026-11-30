@@ -12,8 +12,18 @@ public sealed class NumberingStore(DevelopmentDatabase database) : INumberingSto
     {
         try
         {
-            await using var db=database.OpenExisting();
-            await using var transaction=await db.BeginTransactionAsync(ct);
+            var readiness=request.Action==NumberingAction.ClosingReadiness;
+            var history=request.Action is NumberingAction.ClosingHistory or NumberingAction.ClosingPositions;
+            var readOnly=readiness || history;
+            var lifecycleRequest=request.Action is NumberingAction.Close or NumberingAction.Reopen;
+            await using var db=readOnly?database.OpenExistingReadOnly():database.OpenExisting();
+            if(readOnly || lifecycleRequest)
+                await db.Database.OpenConnectionAsync(ct);
+            await using var scopedTransaction=readOnly || lifecycleRequest
+                ?((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred:readOnly)
+                :null;
+            await using var enlisted=scopedTransaction is null?null:await db.Database.UseTransactionAsync(scopedTransaction,ct);
+            await using var transaction=readOnly || lifecycleRequest?null:await db.BeginTransactionAsync(ct);
             var validity=await ScopedAccess.VerifyAsync(db,database.ExpectedInstallationId(),actor,ct);
             if(validity!=CompanyOutcome.Success) return new(validity);
             var company=await db.Set<Company>().Where(c=>c.IsActive && db.Set<CompanySelection>()
@@ -32,20 +42,43 @@ public sealed class NumberingStore(DevelopmentDatabase database) : INumberingSto
                 NumberingAction.SetDefault=>"SetDefault",NumberingAction.Status=>"StatusChange",_=>"View"
             };
             if(!Can("View") || !Can(required)) return new(CompanyOutcome.Forbidden);
+            if(lifecycleRequest)
+            {
+                if(request.Master!=NumberingMaster.Years)
+                    return Invalid("Select Financial Year Master for a lifecycle operation.");
+                if(!admin && (!permissions!.Contains("CustomerLedger.View") || !permissions.Contains("CustomerLedger.ViewFinancials")))
+                    return new(CompanyOutcome.Forbidden);
+                var lifecycle=await new FinancialYearLifecycleStore(db,company.Id,actor.UserId).ExecuteAsync(request,ct);
+                if(lifecycle.Outcome==CompanyOutcome.Success)
+                    await scopedTransaction!.CommitAsync(ct);
+                return lifecycle;
+            }
+            if(readOnly)
+            {
+                if(request.Master!=NumberingMaster.Years)
+                    return Invalid("Use Financial Year Master for closing information.");
+                if(!admin && (!permissions!.Contains("CustomerLedger.View") || !permissions.Contains("CustomerLedger.ViewFinancials")))
+                    return new(CompanyOutcome.Forbidden);
+                if(history)
+                    return await new FinancialYearClosingHistoryStore(db,company.Id).ReadAsync(request,ct);
+                return request.Closing is { } closing
+                    ?await new FinancialYearReadinessStore(db,company.Id,actor.UserId).ReadAsync(closing,ct)
+                    :Invalid("Select a financial year for closing readiness.");
+            }
             var catalog=new CompanyNumbering(db,company,actor.UserId);
             var result=await catalog.ExecuteAsync(request,ct);
             if(result.Outcome==CompanyOutcome.Success && request.Action is not
                 (NumberingAction.List or NumberingAction.View or NumberingAction.Options or NumberingAction.Preview))
             {
                 await db.SaveChangesAsync(ct);
-                await transaction.CommitAsync(ct);
+                await transaction!.CommitAsync(ct);
             }
             return result;
         }
         catch(DbUpdateConcurrencyException) {return new(CompanyOutcome.Conflict);}
         catch(DbUpdateException e) when(e.InnerException is SqliteException {SqliteErrorCode:19})
         {return new(CompanyOutcome.Conflict,Message:"A duplicate or conflicting year or series was rejected.");}
-        catch(Exception e) when(e is SqliteException or DbUpdateException or InvalidOperationException or IOException)
+        catch(Exception e) when(e is SqliteException or DbUpdateException or InvalidOperationException or IOException or OverflowException or JsonException)
         {return new(CompanyOutcome.Unavailable);}
     }
     internal static NumberingResult Invalid(string message)=>new(CompanyOutcome.InvalidInput,Message:message);
@@ -112,7 +145,6 @@ internal sealed class CompanyNumbering(BillingDbContext db,Company company,Guid 
         }
         if(request.Entry is not { } input) return Invalid("Provide financial year details.");
         if(row is not null && row.Version!=input.Version) return new(CompanyOutcome.Conflict);
-        string? reason=null;
         string action;
         var now=DateTime.UtcNow;
         if(request.Action==NumberingAction.Save)
@@ -126,8 +158,13 @@ internal sealed class CompanyNumbering(BillingDbContext db,Company company,Guid 
             if(await Years.AnyAsync(x=>x.Id!=request.Id && (x.Code==code || start<=x.End && x.Start<=end),ct))
                 return Invalid("The financial year code or date range conflicts with another year.");
             if(row is not null && (row.Start!=start || row.End!=end) &&
-                (row.Status!="Open" || await Series.AnyAsync(x=>x.FinancialYearId==row.Id,ct) ||
-                await Counters.AnyAsync(x=>x.FinancialYearId==row.Id,ct) || await Ledger.AnyAsync(x=>x.FinancialYearId==row.Id,ct)))
+                (row.Status!="Open" || await db.Set<FinancialYearLifecycleOperation>().AnyAsync(x=>
+                    x.CompanyId==company.Id && x.FinancialYearId==row.Id && x.Kind=="Close",ct) ||
+                await Series.AnyAsync(x=>x.FinancialYearId==row.Id,ct) ||
+                await Counters.AnyAsync(x=>x.FinancialYearId==row.Id,ct) || await Ledger.AnyAsync(x=>x.FinancialYearId==row.Id,ct) ||
+                await db.Set<CustomerLedgerEntry>().AnyAsync(x=>x.CompanyId==company.Id && x.FinancialYearId==row.Id,ct) ||
+                await db.Set<ChequeEvent>().AnyAsync(x=>x.CompanyId==company.Id && x.FinancialYearId==row.Id,ct) ||
+                await db.Set<PaymentAllocationEvent>().AnyAsync(x=>x.CompanyId==company.Id && x.FinancialYearId==row.Id,ct)))
                 return Invalid("Dates are fixed once a financial year is closed or referenced.");
             action=row is null?"Created":"Updated";
             if(row is null) {row=new FinancialYear {CompanyId=company.Id,Code=code,CreatedUtc=now,CreatedBy=actor};db.Add(row);}
@@ -146,17 +183,11 @@ internal sealed class CompanyNumbering(BillingDbContext db,Company company,Guid 
                         await db.SaveChangesAsync(ct);
                     }
                     row.IsCurrent=true;action="CurrentChanged";break;
-                case NumberingAction.Close when row.Status=="Open":
-                    row.Status="Closed";row.IsCurrent=false;row.ClosedUtc=now;row.ClosedBy=actor;action="AdministrativelyClosed";break;
-                case NumberingAction.Reopen when row.Status=="Closed":
-                    reason=CatalogRules.Optional(input.Reason);
-                    if(reason is null || reason.Length>500 || reason.Any(char.IsControl)) return Invalid("Enter a reopening reason of up to 500 characters without control characters.");
-                    row.Status="Open";row.ReopenedUtc=now;row.ReopenedBy=actor;row.ReopenReason=reason;action="Reopened";break;
                 default:return Invalid("The requested action is unavailable for this financial year.");
             }
         }
         row.UpdatedUtc=now;row.UpdatedBy=actor;
-        Audit(row.Id,"FinancialYear",action,new {row.Code,row.Start,row.End,row.Status,row.IsCurrent,Reason=reason});
+        Audit(row.Id,"FinancialYear",action,new {row.Code,row.Start,row.End,row.Status,row.IsCurrent});
         return new(CompanyOutcome.Success,company.Id);
     }
 
@@ -208,6 +239,8 @@ internal sealed class CompanyNumbering(BillingDbContext db,Company company,Guid 
                     }
                     row.IsDefault=true;action="DefaultChanged";break;
                 case NumberingAction.Status:
+                    if(oldYear?.Status!="Open")
+                        return Invalid("A closed financial year cannot change the status of an issuing series.");
                     if(input.Active)
                     {
                         var check=await ValidateAsync(row,Describe(row,oldYear?.Code,counter),used,counter,true,ct);

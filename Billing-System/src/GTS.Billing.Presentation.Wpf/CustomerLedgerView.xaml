@@ -1,0 +1,518 @@
+<UserControl x:Class="GTS.Billing.Presentation.Wpf.CustomerLedgerView"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:local="clr-namespace:GTS.Billing.Presentation.Wpf">
+ <UserControl.Resources>
+  <Style x:Key="LedgerSummaryCard" TargetType="Border">
+   <Setter Property="Background" Value="{DynamicResource Palette.InvoiceHeading}"/>
+   <Setter Property="CornerRadius" Value="5"/>
+   <Setter Property="Padding" Value="10"/>
+   <Setter Property="Margin" Value="0,0,6,0"/>
+  </Style>
+  <Style x:Key="LedgerSummaryValue" TargetType="TextBlock">
+   <Setter Property="FontSize" Value="17"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="TextWrapping" Value="Wrap"/>
+   <Setter Property="Margin" Value="0,6,0,0"/>
+  </Style>
+ </UserControl.Resources>
+ <DockPanel Margin="16">
+  <StackPanel DockPanel.Dock="Top">
+   <Border Background="{DynamicResource Palette.InvoiceAccent}" Padding="12,8" CornerRadius="5">
+    <TextBlock Text="Customer Ledger" Foreground="White" FontSize="23" FontWeight="SemiBold"/>
+   </Border>
+   <WrapPanel Margin="0,10">
+    <StackPanel Margin="0,0,12,0">
+     <Label Content="Financial year" Target="{Binding ElementName=Year}"/>
+     <ComboBox x:Name="Year" MinWidth="165" DisplayMemberPath="Label" SelectionChanged="YearChanged"/>
+    </StackPanel>
+    <StackPanel>
+     <Label Content="Customer" Target="{Binding ElementName=Customer}"/>
+     <local:SearchableComboBox x:Name="Customer" MinWidth="300" RemoteSearch="True"
+      DisplayMemberPath="Label" SelectionChanged="CustomerChanged"/>
+    </StackPanel>
+    <Button Content="Clear customer" Click="ClearCustomerClicked" VerticalAlignment="Bottom" Margin="8,0,0,0" Padding="8,4"/>
+    <Button x:Name="FinancialYearClosingShortcut" Content="Financial year closing" Visibility="Collapsed"
+     VerticalAlignment="Bottom" Margin="8,0,0,0" Padding="8,4"/>
+   </WrapPanel>
+   <local:NoticeBanner x:Name="Notice"/>
+  </StackPanel>
+  <TabControl x:Name="Sections" SelectionChanged="SectionChanged">
+   <TabItem x:Name="DashboardTab" Header="Dashboard" Visibility="Collapsed"/>
+   <TabItem x:Name="RefundTab" Header="Advance refunds" Visibility="Collapsed">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+     <StackPanel Margin="12">
+      <TextBlock FontSize="18" FontWeight="SemiBold" Text="Customer advance refund drafts"/>
+      <TextBlock Margin="0,6,0,10" TextWrapping="Wrap"
+       Text="Choose a customer and financial year. Submission reserves verified receipt funds. Authorized users can prepare payments for requests approved or authorized under the company policy. Posting requires available reserved funds and exactly one eligible active default Customer Advance Refund series for the company and financial year."/>
+      <WrapPanel>
+       <StackPanel Margin="0,0,12,6"><TextBlock Text="Refund request date"/><DatePicker x:Name="RefundDate"/></StackPanel>
+       <StackPanel Margin="0,0,12,6"><TextBlock Text="Refund amount (₹)"/><TextBox x:Name="RefundAmount" Width="130"/></StackPanel>
+       <StackPanel Margin="0,0,12,6"><TextBlock Text="Reason *"/><TextBox x:Name="RefundReason" Width="250" MaxLength="250"/></StackPanel>
+       <StackPanel Margin="0,0,12,6"><TextBlock Text="Reference"/><TextBox x:Name="RefundReference" Width="190" MaxLength="120"/></StackPanel>
+      </WrapPanel>
+      <TextBlock Text="Remarks"/>
+      <TextBox x:Name="RefundRemarks" MaxLength="500" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="45"/>
+      <WrapPanel Margin="0,8,0,8">
+       <Button Content="Load funding and drafts" Click="LoadRefundClicked" Margin="0,0,8,0"/>
+       <ComboBox x:Name="RefundDraftPicker" DisplayMemberPath="Label" MinWidth="250" Margin="0,0,8,0"/>
+       <Button Content="Open draft" Click="OpenRefundClicked" Margin="0,0,8,0"/>
+       <Button Content="New draft" Click="NewRefundClicked" Margin="0,0,8,0"/>
+       <Button x:Name="RefundAuto" Content="Use oldest sources" Click="AutoRefundClicked"/>
+      </WrapPanel>
+      <TextBlock x:Name="RefundPosition" TextWrapping="Wrap" Margin="0,0,0,8"/>
+      <DataGrid x:Name="RefundFundingGrid" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+          MinHeight="100" MaxHeight="290" CellEditEnding="RefundFundingEdited">
+       <DataGrid.Columns>
+        <DataGridTextColumn Header="Receipt" Binding="{Binding Source.ReceiptNumber}" IsReadOnly="True"/>
+        <DataGridTextColumn Header="Payment mode" Binding="{Binding Source.Mode}" IsReadOnly="True"/>
+        <DataGridTextColumn Header="Effective date" Binding="{Binding Source.EffectiveDate}" IsReadOnly="True"/>
+        <DataGridTextColumn Header="Recognized (₹)" Binding="{Binding Recognized}" IsReadOnly="True"/>
+        <DataGridTextColumn Header="Reversed (₹)" Binding="{Binding Reversed}" IsReadOnly="True"/>
+        <DataGridTextColumn Header="Allocated (₹)" Binding="{Binding Allocated}" IsReadOnly="True"/>
+        <DataGridTextColumn x:Name="RefundReservedColumn" Header="Reserved (₹)" Binding="{Binding Reserved}" IsReadOnly="True"/>
+        <DataGridTextColumn Header="Available (₹)" Binding="{Binding Available}" IsReadOnly="True"/>
+        <DataGridTextColumn Header="Use for refund (₹)" Binding="{Binding Amount}" Width="120"/>
+       </DataGrid.Columns>
+      </DataGrid>
+      <WrapPanel Margin="0,8,0,0">
+       <TextBlock x:Name="RefundSelectedTotal" VerticalAlignment="Center" Margin="0,0,12,0"/>
+       <Button x:Name="RefundSave" Content="Save draft" Click="SaveRefundClicked" Margin="0,0,8,0"/>
+       <Button x:Name="RefundSubmit" Content="Submit saved draft" Click="SubmitRefundClicked"/>
+      </WrapPanel>
+     </StackPanel>
+    </ScrollViewer>
+   </TabItem>
+   <TabItem x:Name="AdjustmentTab" Header="Debit/Credit adjustments" Visibility="Collapsed">
+    <DockPanel Margin="12">
+     <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+      <TextBlock Text="Debit/Credit Adjustments" FontSize="18" FontWeight="SemiBold"/>
+      <TextBlock Text="Internal non-GST entries. Use the separate statutory workflow for GST documents and invoice corrections." TextWrapping="Wrap" Margin="0,4"/>
+      <WrapPanel>
+       <Button Content="Refresh" Click="RefreshAdjustmentsClicked" Margin="0,0,8,0"/>
+       <Button x:Name="NewAdjustment" Content="New adjustment" Click="NewAdjustmentClicked" Margin="0,0,8,0"/>
+       <Button Content="Open selected" Click="OpenAdjustmentClicked"/>
+      </WrapPanel>
+     </StackPanel>
+     <DataGrid x:Name="AdjustmentsGrid" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" SelectionMode="Single"/>
+    </DockPanel>
+   </TabItem>
+   <TabItem x:Name="RefundApprovalsTab" Header="Pending approvals" Visibility="Collapsed">
+    <TabControl x:Name="ApprovalRequestTypes">
+     <TabItem x:Name="RefundApprovalRequestsTab" Header="Advance refund">
+    <Grid Margin="12">
+     <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+     </Grid.RowDefinitions>
+     <WrapPanel Margin="0,0,0,8">
+      <TextBlock Text="Refund requests" FontSize="18" FontWeight="SemiBold" Margin="0,0,12,0"/>
+      <ComboBox x:Name="RefundStatusFilter" MinWidth="150" SelectionChanged="RefundStatusChanged" Margin="0,0,8,0"/>
+      <Button Content="Refresh" Click="RefreshRefundRequests" Margin="0,0,8,0"/>
+      <Button x:Name="RefundApprove" Content="Approve" Click="ApproveRefundClicked" Margin="0,0,8,0"/>
+      <Button x:Name="RefundReject" Content="Reject" Click="RejectRefundClicked" Margin="0,0,8,0"/>
+      <Button x:Name="RefundCancel" Content="Cancel unpaid request" Click="CancelRefundClicked"/>
+      <Button x:Name="OutgoingAccounts" Content="Outgoing payment accounts" Click="OutgoingAccountsClicked" Margin="8,0,0,0" Visibility="Collapsed"/>
+      <Button x:Name="RefundPayments" Content="Refund payments" Click="RefundPaymentsClicked" Margin="8,0,0,0"/>
+     </WrapPanel>
+     <DataGrid Grid.Row="1" x:Name="RefundRequestsGrid" IsReadOnly="True" AutoGenerateColumns="False"
+        SelectionMode="Single" SelectionChanged="RefundRequestSelectionChanged">
+      <DataGrid.Columns>
+       <DataGridTextColumn Header="Request ID" Binding="{Binding Id}"/>
+       <DataGridTextColumn Header="Customer" Binding="{Binding Customer}"/>
+       <DataGridTextColumn Header="Date" Binding="{Binding Date}"/>
+       <DataGridTextColumn Header="Amount (₹)" Binding="{Binding Amount,StringFormat=N2}"/>
+       <DataGridTextColumn Header="Status" Binding="{Binding State}"/>
+       <DataGridTextColumn Header="Reason" Binding="{Binding Reason}"/>
+       <DataGridTextColumn Header="Reference" Binding="{Binding Reference}"/>
+       <DataGridTextColumn Header="Frozen approval policy" Binding="{Binding Policy}"/>
+      </DataGrid.Columns>
+     </DataGrid>
+     <WrapPanel Grid.Row="2" Margin="0,8">
+      <Button x:Name="RefundDecisionHistory" Content="Load decision history" Click="RefundDecisionHistoryClicked" Margin="0,0,8,0"/>
+      <TextBlock x:Name="RefundApprovalDetails" TextWrapping="Wrap"/>
+     </WrapPanel>
+     <DataGrid Grid.Row="3" x:Name="RefundDecisionsGrid" IsReadOnly="True" AutoGenerateColumns="False">
+      <DataGrid.Columns>
+       <DataGridTextColumn Header="Decision" Binding="{Binding Decision}"/>
+       <DataGridTextColumn Header="Status" Binding="{Binding State}"/>
+       <DataGridTextColumn Header="Actor" Binding="{Binding Actor}"/>
+       <DataGridTextColumn Header="Decision time (UTC)" Binding="{Binding PostedUtc,StringFormat=u}"/>
+       <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="*"/>
+      </DataGrid.Columns>
+     </DataGrid>
+    </Grid>
+     </TabItem>
+     <TabItem x:Name="AdjustmentApprovalRequestsTab" Header="Debit and credit adjustments">
+      <DockPanel Margin="12">
+       <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+        <TextBlock Text="Adjustment approvals" FontSize="18" FontWeight="SemiBold"/>
+        <WrapPanel Margin="0,6,0,0">
+         <Label Content="Request type"/><ComboBox x:Name="AdjustmentApprovalDirection" Width="150"
+            SelectionChanged="AdjustmentApprovalFilterChanged"/>
+         <Label Content="Status"/><ComboBox x:Name="AdjustmentApprovalStatus" Width="190"
+            SelectionChanged="AdjustmentApprovalFilterChanged"/>
+         <Button Content="Refresh" Click="RefreshAdjustmentApprovalsClicked" Margin="8,0,0,0"/>
+         <Button Content="Review selected request" Click="OpenAdjustmentApprovalClicked" Margin="8,0,0,0"/>
+        </WrapPanel>
+       </StackPanel>
+       <DataGrid x:Name="AdjustmentApprovalGrid" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" SelectionMode="Single"/>
+      </DockPanel>
+     </TabItem>
+     <TabItem x:Name="AdjustmentReversalApprovalTab" Header="Adjustment reversals">
+      <DockPanel Margin="12">
+       <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+        <Label Content="Request type"/>
+        <ComboBox x:Name="ReversalApprovalDirection" Width="220" SelectedIndex="0" SelectionChanged="FilterReversalApprovals">
+         <ComboBoxItem Content="All adjustment reversals"/>
+         <ComboBoxItem Content="Debit Adjustment Reversal" Tag="Debit"/>
+         <ComboBoxItem Content="Credit Adjustment Reversal" Tag="Credit"/>
+        </ComboBox>
+        <Button Content="Refresh" Click="RefreshReversalApprovalsClicked" Margin="8,0,0,0"/>
+        <Button Content="Review selected request" Click="OpenReversalApprovalClicked" Margin="8,0,0,0"/>
+       </WrapPanel>
+       <DataGrid x:Name="ReversalApprovalGrid" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" SelectionMode="Single">
+        <DataGrid.Columns>
+         <DataGridTextColumn Header="Original adjustment" Binding="{Binding OriginalNumber}"/>
+         <DataGridTextColumn Header="Original direction" Binding="{Binding Direction}"/>
+         <DataGridTextColumn Header="Effective date" Binding="{Binding EffectiveDate,StringFormat=dd MMM yyyy}"/>
+         <DataGridTextColumn Header="Amount (₹)" Binding="{Binding Amount,StringFormat=N2}"/>
+         <DataGridTextColumn Header="Status" Binding="{Binding State}" Width="*"/>
+        </DataGrid.Columns>
+       </DataGrid>
+      </DockPanel>
+     </TabItem>
+    </TabControl>
+   </TabItem>
+   <TabItem x:Name="OutstandingTab" Header="Outstanding and Ageing" Visibility="Collapsed"/>
+   <TabItem x:Name="FinancialHistoryTab" Header="Refund &amp; Adjustment History" Visibility="Collapsed">
+    <ContentControl x:Name="FinancialHistoryContent"/>
+   </TabItem>
+   <TabItem x:Name="ReceiptHistoryTab" Header="Receipt history" Visibility="Collapsed">
+    <ContentControl x:Name="ReceiptHistoryContent"/>
+   </TabItem>
+   <TabItem x:Name="AllocationTab" Header="Payment allocation" Visibility="Collapsed">
+    <DockPanel Margin="10">
+     <StackPanel DockPanel.Dock="Top">
+      <TextBlock Text="Payment allocation" FontSize="18" FontWeight="SemiBold"/>
+      <TextBlock Text="Only recognized funds and eligible invoice outstanding are shown. Unreconciled invoices are excluded."
+       TextWrapping="Wrap" Margin="0,4,0,8"/>
+      <WrapPanel Margin="0,0,0,6">
+       <Label Content="Effective date" Target="{Binding ElementName=AllocationDate}"/>
+       <DatePicker x:Name="AllocationDate" MinWidth="125"/>
+       <Label Content="Method" Target="{Binding ElementName=AllocationMethod}"/>
+       <ComboBox x:Name="AllocationMethod" Width="85" SelectedIndex="0">
+        <ComboBoxItem Content="FIFO"/><ComboBoxItem Content="Manual"/>
+       </ComboBox>
+       <Label Content="Payment source" Target="{Binding ElementName=AllocationSource}"/>
+       <ComboBox x:Name="AllocationSource" DisplayMemberPath="Label" MinWidth="200" MaxWidth="310"/>
+       <Label Content="Amount limit (₹)" Target="{Binding ElementName=AllocationLimit}"/>
+       <TextBox x:Name="AllocationLimit" Width="100" MaxLength="32"/>
+      </WrapPanel>
+      <WrapPanel Margin="0,0,0,6">
+       <CheckBox x:Name="FilterAllocationYear" Content="Only selected invoice FY" VerticalAlignment="Center" Margin="0,0,8,0"/>
+       <Label Content="Invoice number" Target="{Binding ElementName=AllocationInvoiceSearch}"/>
+       <TextBox x:Name="AllocationInvoiceSearch" Width="135" MaxLength="120"/>
+       <Button x:Name="LoadAllocationButton" Content="Load eligible invoices and funds" Click="LoadAllocationClicked" Margin="6,0" Padding="8,4"/>
+       <Button x:Name="PreviewAllocationButton" Content="Preview allocation" Click="PreviewAllocationClicked" Margin="6,0" Padding="8,4"
+        Style="{StaticResource PrimaryBillingButton}"/>
+      </WrapPanel>
+      <TextBlock x:Name="AllocationAvailable" FontWeight="SemiBold" Margin="0,0,0,6"/>
+     </StackPanel>
+     <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+      <Button x:Name="AllocationHistoryButton" Content="Allocation history" Click="AllocationHistoryClicked" Padding="8,4"/>
+     </WrapPanel>
+     <DataGrid x:Name="AllocationGrid" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False">
+      <DataGrid.Columns>
+       <DataGridTextColumn Header="Invoice no." Binding="{Binding Invoice.Number}" IsReadOnly="True" Width="*"/>
+       <DataGridTextColumn Header="Invoice date" Binding="{Binding Invoice.Date}" IsReadOnly="True"/>
+       <DataGridTextColumn Header="Due date" Binding="{Binding Invoice.DueDate}" IsReadOnly="True"/>
+       <DataGridTextColumn Header="Original (₹)" Binding="{Binding Invoice.Total,StringFormat=N2}" IsReadOnly="True"/>
+       <DataGridTextColumn Header="Outstanding (₹)" Binding="{Binding Invoice.Outstanding,StringFormat=N2}" IsReadOnly="True"/>
+       <DataGridTextColumn Header="Manual allocation (₹)" Binding="{Binding Amount}"/>
+      </DataGrid.Columns>
+     </DataGrid>
+    </DockPanel>
+   </TabItem>
+   <TabItem x:Name="ChequeTab" Header="Cheque management" Visibility="Collapsed">
+    <TabControl x:Name="ChequeDirection">
+     <TabItem x:Name="IncomingChequeTab" Header="Incoming receipts">
+    <DockPanel Margin="10">
+     <StackPanel DockPanel.Dock="Top">
+      <TextBlock Text="Cheque management" FontSize="18" FontWeight="SemiBold"/>
+      <WrapPanel Margin="0,8">
+       <Label Content="Status" Target="{Binding ElementName=ChequeStatus}"/>
+       <ComboBox x:Name="ChequeStatus" Width="120" SelectedIndex="0">
+        <ComboBoxItem Content="Pending"/><ComboBoxItem Content="Cleared"/>
+        <ComboBoxItem Content="Bounced"/><ComboBoxItem Content="Cancelled"/>
+        <ComboBoxItem Content="Returned"/><ComboBoxItem Content="All"/>
+       </ComboBox>
+       <Label Content="Cheque date from" Target="{Binding ElementName=ChequeFrom}"/>
+       <DatePicker x:Name="ChequeFrom" MinWidth="120"/>
+       <Label Content="To" Target="{Binding ElementName=ChequeTo}"/>
+       <DatePicker x:Name="ChequeTo" MinWidth="120"/>
+       <Label Content="Receipt no." Target="{Binding ElementName=ChequeReceiptFilter}"/>
+       <TextBox x:Name="ChequeReceiptFilter" Width="95" MaxLength="120"/>
+       <Label Content="Cheque no." Target="{Binding ElementName=ChequeNumberFilter}"/>
+       <TextBox x:Name="ChequeNumberFilter" Width="85" MaxLength="40"/>
+       <Label Content="Bank" Target="{Binding ElementName=ChequeBankFilter}"/>
+       <TextBox x:Name="ChequeBankFilter" Width="105" MaxLength="120"/>
+       <Button Content="Refresh cheques" Click="RefreshChequesClicked" Margin="6,0" Padding="8,4"
+        Style="{StaticResource PrimaryBillingButton}"/>
+      </WrapPanel>
+     </StackPanel>
+     <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+      <WrapPanel>
+       <Button x:Name="ClearChequeButton" Content="Record clearance" Tag="Cleared" Click="ChequeActionClicked" Margin="0,0,6,0"/>
+       <Button x:Name="BounceChequeButton" Content="Record bounce" Tag="Bounced" Click="ChequeActionClicked" Margin="0,0,6,0"/>
+       <Button x:Name="CancelChequeButton" Content="Cancel pending" Tag="Cancelled" Click="ChequeActionClicked" Margin="0,0,6,0"/>
+       <Button x:Name="ReturnChequeButton" Content="Record return" Tag="Returned" Click="ChequeActionClicked" Margin="0,0,6,0"/>
+       <Button x:Name="ChequeHistoryButton" Content="Event history" Click="ChequeHistoryClicked"/>
+      </WrapPanel>
+     </StackPanel>
+     <Border DockPanel.Dock="Right" Width="180" Margin="8,0,0,0" Style="{StaticResource LedgerSummaryCard}">
+      <StackPanel>
+       <TextBlock Text="Cheque details" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+       <TextBlock x:Name="ChequeDetails" Text="Select a cheque." TextWrapping="Wrap"/>
+      </StackPanel>
+     </Border>
+     <DataGrid x:Name="ChequeGrid" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False"
+      SelectionChanged="ChequeSelectionChanged">
+      <DataGrid.Columns>
+       <DataGridTextColumn Header="Cheque no." Binding="{Binding Number}"/>
+       <DataGridTextColumn Header="Customer" Binding="{Binding Customer}" Width="*"/>
+       <DataGridTextColumn Header="Receipt" Binding="{Binding Receipt}"/>
+       <DataGridTextColumn Header="Cheque date" Binding="{Binding Date}"/>
+       <DataGridTextColumn Header="Bank" Binding="{Binding Bank}"/>
+       <DataGridTextColumn Header="Amount (₹)" Binding="{Binding Amount,StringFormat=N2}"/>
+       <DataGridTextColumn Header="Status" Binding="{Binding Status}"/>
+       <DataGridTextColumn Header="Status date" Binding="{Binding StatusDate}"/>
+      </DataGrid.Columns>
+     </DataGrid>
+    </DockPanel>
+     </TabItem>
+     <TabItem x:Name="OutgoingChequeTab" Header="Outgoing refunds">
+      <DockPanel Margin="10">
+       <StackPanel DockPanel.Dock="Top">
+        <TextBlock Text="Outgoing refund cheques" FontSize="18" FontWeight="SemiBold"/>
+        <WrapPanel Margin="0,8">
+         <Label Content="Bank account"/><TextBox x:Name="RefundChequeAccount" Width="130" MaxLength="120"/>
+         <Label Content="Cheque number"/><TextBox x:Name="RefundChequeNumber" Width="115" MaxLength="80"/>
+         <Label Content="Refund number"/><TextBox x:Name="RefundChequeRefund" Width="130" MaxLength="120"/>
+         <Label Content="Status"/><ComboBox x:Name="RefundChequeStatus" Width="140"/>
+         <Button Content="Refresh" Click="RefreshOutgoingCheques" Margin="8,0"/>
+        </WrapPanel>
+       </StackPanel>
+       <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+        <TextBlock x:Name="RefundChequeDetails" Text="Select an outgoing cheque." TextWrapping="Wrap"/>
+        <WrapPanel Margin="0,6,0,0">
+         <Button x:Name="RefundClearCheque" Content="Clear" Tag="Clear" Click="OutgoingChequeAction" Margin="0,0,6,0"/>
+         <Button x:Name="RefundBounceCheque" Content="Bounce" Tag="Bounce" Click="OutgoingChequeAction" Margin="0,0,6,0"/>
+         <Button x:Name="RefundCancelCheque" Content="Cancel pending cheque" Tag="CancelCheque" Click="OutgoingChequeAction" Margin="0,0,6,0"/>
+         <Button x:Name="RefundReturnCheque" Content="Return cleared cheque" Tag="Return" Click="OutgoingChequeAction" Margin="0,0,6,0"/>
+         <Button x:Name="RefundChequeHistory" Content="Lifecycle history" Click="OutgoingChequeHistory"/>
+        </WrapPanel>
+       </StackPanel>
+       <DataGrid x:Name="RefundChequeGrid" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False"
+          SelectionChanged="OutgoingChequeSelected">
+        <DataGrid.Columns>
+         <DataGridTextColumn Header="Customer" Binding="{Binding Customer}" Width="*"/>
+         <DataGridTextColumn Header="Refund" Binding="{Binding RefundNumber}"/>
+         <DataGridTextColumn Header="Bank account" Binding="{Binding Account}"/>
+         <DataGridTextColumn Header="Cheque no." Binding="{Binding Number}"/>
+         <DataGridTextColumn Header="Cheque date" Binding="{Binding ChequeDate}"/>
+         <DataGridTextColumn Header="Amount (₹)" Binding="{Binding Amount,StringFormat=N2}"/>
+         <DataGridTextColumn Header="Status" Binding="{Binding Status}"/>
+         <DataGridTextColumn Header="Recognized on" Binding="{Binding RecognizedDate}"/>
+         <DataGridTextColumn Header="Reserved (₹)" Binding="{Binding Encumbered,StringFormat=N2}"/>
+        </DataGrid.Columns>
+       </DataGrid>
+      </DockPanel>
+     </TabItem>
+    </TabControl>
+   </TabItem>
+   <TabItem x:Name="ReceiptTab" Header="Customer receipts" Visibility="Collapsed">
+    <DockPanel Margin="10" LastChildFill="True">
+     <StackPanel DockPanel.Dock="Top">
+      <TextBlock Text="Customer receipt entry" FontSize="18" FontWeight="SemiBold"/>
+      <TextBlock x:Name="ReceiptStatus" Text="Draft · Number assigned on posting" TextWrapping="Wrap" Margin="0,4,0,8"/>
+      <WrapPanel>
+       <Button Content="Refresh drafts" Click="LoadReceiptDraftsClicked" Padding="8,4"/>
+       <ComboBox x:Name="ReceiptDraftList" DisplayMemberPath="Label" MinWidth="240" Margin="6,0"/>
+       <Button Content="Open draft" Click="OpenReceiptDraftClicked" Padding="8,4"/>
+       <Button Content="New draft" Click="NewReceiptClicked" Margin="6,0,0,0" Padding="8,4"/>
+      </WrapPanel>
+      <WrapPanel Margin="0,8">
+       <Label Content="Receipt date" Target="{Binding ElementName=ReceiptDate}"/>
+       <DatePicker x:Name="ReceiptDate" MinWidth="140"/>
+       <Label Content="Reference" Target="{Binding ElementName=ReceiptReference}" Margin="8,0,0,0"/>
+       <TextBox x:Name="ReceiptReference" Width="200" MaxLength="120"/>
+      </WrapPanel>
+      <Label Content="Notes" Target="{Binding ElementName=ReceiptNotes}"/>
+      <TextBox x:Name="ReceiptNotes" MaxLength="500" Margin="0,0,0,8"/>
+      <Border Style="{StaticResource LedgerSummaryCard}" Margin="0,0,0,8">
+       <TextBlock x:Name="ReceiptDraftTotal" Text="Draft total · ₹0.00" FontWeight="SemiBold"/>
+      </Border>
+     </StackPanel>
+     <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+      <Button Content="Add payment" Click="AddReceiptPaymentClicked" Padding="8,4"/>
+      <Button Content="Remove selected payment" Click="RemoveReceiptPaymentClicked" Margin="6,0" Padding="8,4"/>
+      <Button x:Name="SaveReceiptButton" Content="Save draft" Click="SaveReceiptClicked" Padding="8,4"
+       Style="{StaticResource PrimaryBillingButton}"/>
+      <Button x:Name="PostReceiptButton" Content="Post receipt" Click="PostReceiptClicked" Margin="6,0,0,0"
+       Padding="8,4" Style="{StaticResource PrimaryBillingButton}" Visibility="Collapsed"/>
+      <Button x:Name="ReverseReceiptButton" Content="Reverse payment" Click="ReverseReceiptClicked" Margin="6,0,0,0"
+       Padding="8,4" Visibility="Collapsed"/>
+      <Button x:Name="ReceiptReversalHistoryButton" Content="Reversal history" Click="ReceiptReversalHistoryClicked"
+       Margin="6,0,0,0" Padding="8,4" Visibility="Collapsed"/>
+      <Button Content="Clear draft form" Click="NewReceiptClicked" Margin="6,0" Padding="8,4"/>
+     </WrapPanel>
+     <DataGrid x:Name="ReceiptPayments" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+      CellEditEnding="ReceiptPaymentEditEnding">
+      <DataGrid.Columns>
+       <DataGridComboBoxColumn Header="Payment mode" SelectedItemBinding="{Binding Mode}" x:Name="ReceiptModeColumn"/>
+       <DataGridTextColumn Header="Amount (₹)" Binding="{Binding Amount}"/>
+       <DataGridTextColumn Header="Effective date (yyyy-MM-dd)" Binding="{Binding EffectiveDate}"/>
+       <DataGridTextColumn Header="Instrument reference" Binding="{Binding Reference}"/>
+       <DataGridTextColumn Header="Bank / account label" Binding="{Binding Account}"/>
+       <DataGridTextColumn Header="Cheque number" Binding="{Binding ChequeNumber}"/>
+       <DataGridTextColumn Header="Cheque date (yyyy-MM-dd)" Binding="{Binding ChequeDate}"/>
+       <DataGridTextColumn Header="Notes" Binding="{Binding Notes}" Width="*"/>
+      </DataGrid.Columns>
+     </DataGrid>
+    </DockPanel>
+   </TabItem>
+   <TabItem x:Name="OpeningTab" Header="Opening balances">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+     <Grid Margin="12">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
+     <StackPanel Margin="0,0,12,0">
+      <TextBlock Text="Post opening balance" FontSize="18" FontWeight="SemiBold"/>
+      <TextBlock Margin="0,5,0,6" TextWrapping="Wrap"
+       Text="The cutoff is the day before the financial year starts. Posted openings are permanent and can be corrected through a linked reversal."/>
+      <Label Content="Cutoff date" Target="{Binding ElementName=Cutoff}"/>
+      <TextBox x:Name="Cutoff" IsReadOnly="True"/>
+      <Label Content="Opening direction" Target="{Binding ElementName=Direction}"/>
+      <ComboBox x:Name="Direction">
+       <ComboBoxItem Content="Dr — receivable"/>
+       <ComboBoxItem Content="Cr — customer advance"/>
+      </ComboBox>
+      <Label Content="Amount (₹)" Target="{Binding ElementName=Amount}"/>
+      <TextBox x:Name="Amount" MaxLength="32"/>
+      <Label Content="Source basis" Target="{Binding ElementName=Basis}"/>
+      <ComboBox x:Name="Basis">
+       <ComboBoxItem Content="Previous books"/>
+       <ComboBoxItem Content="Customer confirmation"/>
+       <ComboBoxItem Content="Reconciliation statement"/>
+      </ComboBox>
+      <Label Content="Notes" Target="{Binding ElementName=Notes}"/>
+      <TextBox x:Name="Notes" MaxLength="500"/>
+      <Button Content="Post opening balance" HorizontalAlignment="Left" Margin="0,12,0,0" Padding="12,5"
+       Style="{StaticResource PrimaryBillingButton}" Click="PostClicked"/>
+     </StackPanel>
+      <Border x:Name="PositionPanel" Grid.Column="1" VerticalAlignment="Top" CornerRadius="5"
+       BorderBrush="{DynamicResource Palette.GridLine}" BorderThickness="1"
+       Background="{DynamicResource Palette.Surface}">
+       <StackPanel>
+        <Border Background="{DynamicResource Palette.InvoiceHeading}" Padding="10">
+         <TextBlock Text="Customer financial position" FontSize="16" TextWrapping="Wrap" FontWeight="SemiBold"/>
+        </Border>
+        <StackPanel Margin="10">
+         <TextBlock x:Name="PositionContext" TextWrapping="Wrap"/>
+         <TextBlock Text="Existing posted opening" Margin="0,10,0,0"/>
+         <TextBlock x:Name="PositionOpening" FontWeight="SemiBold" TextWrapping="Wrap"/>
+         <TextBlock Text="Net balance at cutoff" Margin="0,10,0,0"/>
+         <TextBlock x:Name="PositionBalance" FontWeight="SemiBold" TextWrapping="Wrap"/>
+         <TextBlock x:Name="PositionNote" Margin="0,10,0,0" TextWrapping="Wrap"
+          Foreground="{DynamicResource Palette.Muted}"/>
+        </StackPanel>
+       </StackPanel>
+      </Border>
+     </Grid>
+    </ScrollViewer>
+   </TabItem>
+   <TabItem x:Name="StatementTab" Header="Statement">
+    <DockPanel Margin="10">
+     <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+      <Label Content="From" Target="{Binding ElementName=FromDate}"/>
+      <DatePicker x:Name="FromDate" MinWidth="140"/>
+      <Label Content="As of" Target="{Binding ElementName=AsOf}"/>
+      <DatePicker x:Name="AsOf" MinWidth="140"/>
+      <Label Content="Source" Target="{Binding ElementName=StatementSource}"/>
+      <ComboBox x:Name="StatementSource" MinWidth="160" SelectionChanged="FilterLedgerSource"/>
+      <Button Content="Refresh statement" Click="StatementClicked" Margin="8,0,0,0" Padding="8,4"
+       Style="{StaticResource PrimaryBillingButton}"/>
+     </WrapPanel>
+     <UniformGrid DockPanel.Dock="Top" Columns="4" Margin="0,0,0,8">
+      <Border Style="{StaticResource LedgerSummaryCard}"><StackPanel>
+       <TextBlock Text="Opening balance" TextWrapping="Wrap"/>
+       <TextBlock x:Name="OpeningTotal" Style="{StaticResource LedgerSummaryValue}"/>
+      </StackPanel></Border>
+      <Border Style="{StaticResource LedgerSummaryCard}"><StackPanel>
+       <TextBlock Text="Total posted debit" TextWrapping="Wrap"/>
+       <TextBlock x:Name="DebitTotal" Style="{StaticResource LedgerSummaryValue}"/>
+      </StackPanel></Border>
+      <Border Style="{StaticResource LedgerSummaryCard}"><StackPanel>
+       <TextBlock Text="Total posted credit" TextWrapping="Wrap"/>
+       <TextBlock x:Name="CreditTotal" Style="{StaticResource LedgerSummaryValue}"/>
+      </StackPanel></Border>
+      <Border Style="{StaticResource LedgerSummaryCard}"><StackPanel>
+       <TextBlock x:Name="ClosingCaption" Text="Closing balance" TextWrapping="Wrap"/>
+       <TextBlock x:Name="ClosingTotal" Style="{StaticResource LedgerSummaryValue}"/>
+      </StackPanel></Border>
+     </UniformGrid>
+     <Border DockPanel.Dock="Right" Width="185" Padding="10" Margin="8,0,0,0"
+      Background="{DynamicResource Palette.Surface}" BorderBrush="{DynamicResource Palette.GridLine}" BorderThickness="1">
+      <StackPanel DataContext="{Binding SelectedItem,ElementName=StatementGrid}">
+       <TextBlock Text="Entry details" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+       <TextBlock Text="{Binding Reference}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+       <TextBlock Text="{Binding Source}" Margin="0,4" TextWrapping="Wrap"/>
+       <TextBlock Text="{Binding OriginalId,StringFormat='Linked original  {0}'}" TextWrapping="Wrap"/>
+       <TextBlock Text="{Binding PostedUtc,StringFormat='Posted (UTC)  {0:u}'}" TextWrapping="Wrap"/>
+       <TextBlock Text="{Binding Date,StringFormat='Effective date  {0:dd MMM yyyy}'}" TextWrapping="Wrap"/>
+       <TextBlock Text="{Binding Debit,StringFormat='Debit  ₹{0:N2}'}" Margin="0,8,0,0"/>
+       <TextBlock Text="{Binding Credit,StringFormat='Credit  ₹{0:N2}'}"/>
+       <TextBlock Text="{Binding BalanceDisplay,StringFormat='Balance  ₹{0}'}" FontWeight="SemiBold"/>
+      </StackPanel>
+     </Border>
+     <DataGrid x:Name="StatementGrid" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" CanUserSortColumns="False">
+      <DataGrid.Columns>
+       <DataGridTextColumn Header="Effective date" Binding="{Binding Date}"/>
+       <DataGridTextColumn Header="Reference" Binding="{Binding Reference}"/>
+       <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="*"/>
+       <DataGridTextColumn Header="Debit (₹)" Binding="{Binding Debit,StringFormat=N2}"/>
+       <DataGridTextColumn Header="Credit (₹)" Binding="{Binding Credit,StringFormat=N2}"/>
+       <DataGridTextColumn Header="Balance (₹)" Binding="{Binding BalanceDisplay}"/>
+      </DataGrid.Columns>
+     </DataGrid>
+    </DockPanel>
+   </TabItem>
+   <TabItem x:Name="HistoryTab" Header="Posting history">
+    <DockPanel Margin="10">
+     <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+      <Label Content="Source" Target="{Binding ElementName=HistorySource}"/>
+      <ComboBox x:Name="HistorySource" MinWidth="160" SelectionChanged="FilterLedgerSource"/>
+      <Button Content="Refresh history" Click="HistoryClicked" Padding="8,4"/>
+      <Button x:Name="ReverseButton" Content="Reverse selected opening" Click="ReverseClicked" Margin="8,0,0,0" Padding="8,4"/>
+     </WrapPanel>
+     <DataGrid x:Name="HistoryGrid" IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False">
+      <DataGrid.Columns>
+       <DataGridTextColumn Header="Customer" Binding="{Binding Customer}" Width="*"/>
+       <DataGridTextColumn Header="Reference" Binding="{Binding Reference}"/>
+       <DataGridTextColumn Header="Source" Binding="{Binding Source}"/>
+       <DataGridTextColumn Header="Effective date" Binding="{Binding Date,StringFormat=dd MMM yyyy}"/>
+       <DataGridTextColumn Header="Cutoff" Binding="{Binding Cutoff}"/>
+       <DataGridTextColumn Header="Basis" Binding="{Binding Basis}"/>
+       <DataGridTextColumn Header="Debit (₹)" Binding="{Binding Debit,StringFormat=N2}"/>
+       <DataGridTextColumn Header="Credit (₹)" Binding="{Binding Credit,StringFormat=N2}"/>
+       <DataGridCheckBoxColumn Header="Reversed" Binding="{Binding Reversed}"/>
+       <DataGridTextColumn Header="Posted by" Binding="{Binding PostedBy}"/>
+       <DataGridTextColumn Header="Posted (UTC)" Binding="{Binding PostedUtc,StringFormat=u}"/>
+       <DataGridTextColumn Header="Linked original" Binding="{Binding OriginalId}"/>
+       <DataGridTextColumn Header="Notes / reason" Binding="{Binding Notes}"/>
+      </DataGrid.Columns>
+     </DataGrid>
+    </DockPanel>
+   </TabItem>
+  </TabControl>
+ </DockPanel>
+</UserControl>

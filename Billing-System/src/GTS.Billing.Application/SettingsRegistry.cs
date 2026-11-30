@@ -56,6 +56,34 @@ public static partial class SettingsRegistry
     public const string Appearance="Appearance";
     public const string Branding="Company Branding";
     public const string Bank="Bank & Payments";
+    public const string Receipts="Customer Receipts";
+    public const string RefundAdjustmentPolicies="Refund & Adjustment Policies";
+    public static readonly SettingKey<string> DebitReversalApproval=ReversalPolicy("Debit");
+    public static readonly SettingKey<string> CreditReversalApproval=ReversalPolicy("Credit");
+    public static readonly SettingKey<long> DebitReversalThreshold=ReversalThreshold("Debit");
+    public static readonly SettingKey<long> CreditReversalThreshold=ReversalThreshold("Credit");
+    public static readonly SettingKey<bool> DebitReversalSelfApproval=Flag("AdjustmentReversals.Debit.SelfApproval",RefundAdjustmentPolicies,
+        "Allow explicit debit reversal self-approval",false,Company);
+    public static readonly SettingKey<bool> CreditReversalSelfApproval=Flag("AdjustmentReversals.Credit.SelfApproval",RefundAdjustmentPolicies,
+        "Allow explicit credit reversal self-approval",false,Company);
+    public static readonly SettingKey<string> DebitAdjustmentApproval=AdjustmentPolicy("Debit");
+    public static readonly SettingKey<string> CreditAdjustmentApproval=AdjustmentPolicy("Credit");
+    public static readonly SettingKey<long> DebitAdjustmentThreshold=AdjustmentThreshold("Debit");
+    public static readonly SettingKey<long> CreditAdjustmentThreshold=AdjustmentThreshold("Credit");
+    public static readonly SettingKey<bool> DebitAdjustmentSelfApproval=Flag("Adjustments.Debit.SelfApproval",RefundAdjustmentPolicies,
+        "Allow explicit debit self-approval",true,Company);
+    public static readonly SettingKey<bool> CreditAdjustmentSelfApproval=Flag("Adjustments.Credit.SelfApproval",RefundAdjustmentPolicies,
+        "Allow explicit credit self-approval",true,Company);
+    public const string RefundPolicyAll="Approval Required for All Refunds";
+    public const string RefundPolicyThreshold="Approval Required Above Threshold";
+    public const string RefundPolicyPermission="Permission Based Only";
+    public static readonly SettingKey<string> RefundApproval=Choice("Refunds.Approval",RefundAdjustmentPolicies,
+        "Refund approval policy",RefundPolicyAll,Company,[RefundPolicyPermission,RefundPolicyAll,RefundPolicyThreshold]);
+    public static readonly SettingKey<bool> RefundSelfApproval=Flag("Refunds.SelfApproval",RefundAdjustmentPolicies,"Allow explicit refund self-approval",true,Company);
+    public static readonly SettingKey<long> RefundThreshold=new("Refunds.ThresholdMinor",RefundAdjustmentPolicies,"Refund approval threshold (paise)",
+        "Separate approval is required when the total request strictly exceeds this threshold. Independent requests are evaluated separately.",Company,SettingKind.Number,0L,
+        value=>(long.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out var parsed)&&parsed>=0,parsed),
+        value=>value.ToString(CultureInfo.InvariantCulture));
     public const string Invoice="Invoice Presentation";
     public const string Sales="Sales Defaults";
     public const string Product="Product & Inventory";
@@ -74,6 +102,15 @@ public static partial class SettingsRegistry
     private const string BankEdit="Settings.BankEdit";
     private const string PrintEdit="Settings.PrintEdit";
     private const string BusinessEdit="Settings.BusinessDefaultsEdit";
+    public static readonly SettingKey<string> ReceiptAllocationMethod=Choice("Receipts.AllocationMethod",Receipts,
+        "Default allocation method","FIFO",Company,["FIFO","Manual"],BusinessEdit);
+    public static readonly SettingKey<bool> ReceiptManual=Flag("Receipts.Manual",Receipts,"Allow manual allocation",true,Company,BusinessEdit);
+    public static readonly SettingKey<bool> ReceiptPartial=Flag("Receipts.Partial",Receipts,"Allow partial invoice settlement",true,Company,BusinessEdit);
+    public static readonly SettingKey<bool> ReceiptCrossYear=Flag("Receipts.CrossYear",Receipts,"Allow cross-year allocations",true,Company,BusinessEdit);
+    public static readonly SettingKey<bool> ReceiptLogo=Flag("Receipts.Logo",Receipts,"Include primary logo on new receipts",true,Company,BusinessEdit);
+    public static readonly IReadOnlyDictionary<string,SettingKey<bool>> ReceiptModes=
+        new[]{"Cash","Bank Transfer","UPI","Cheque","Card"}.ToDictionary(mode=>mode,mode=>
+            Flag("Receipts.Mode."+mode.Replace(" ",""),Receipts,"Allow "+mode,true,Company,BusinessEdit));
 
     public static readonly SettingKey<string> AppTitle=Text("App.Title",General,"Application display title","GTS Billing System",Global);
     public static readonly SettingKey<string> Subtitle=Text("App.Subtitle",General,"Application subtitle","Development only",Global);
@@ -202,6 +239,13 @@ public static partial class SettingsRegistry
 
     public static readonly ImmutableArray<SettingDefinition> Definitions=Core.Concat(PrintMargins).Concat(OptionalSections).Concat(GridLayouts)
         .Concat(EnvelopeConfiguration.Definitions)
+        .Concat([ReceiptAllocationMethod,ReceiptManual,ReceiptPartial,ReceiptCrossYear,ReceiptLogo])
+        .Concat([RefundApproval,RefundSelfApproval,RefundThreshold])
+        .Concat([DebitAdjustmentApproval,CreditAdjustmentApproval,DebitAdjustmentThreshold,CreditAdjustmentThreshold,
+            DebitAdjustmentSelfApproval,CreditAdjustmentSelfApproval])
+        .Concat([DebitReversalApproval,CreditReversalApproval,DebitReversalThreshold,CreditReversalThreshold,
+            DebitReversalSelfApproval,CreditReversalSelfApproval])
+        .Concat(ReceiptModes.Values)
         .Concat([ShellTheme,AccentColor,InterfaceFont,NavigationPosition,InvoiceListLayout,InvoiceFilterArrangement,InvoiceActionArrangement])
         .Concat(SalesListConfiguration.Items)
         .Concat(LoginPage.Keys.Values)
@@ -215,6 +259,24 @@ public static partial class SettingsRegistry
         int max=120,bool print=false,string? help=null) =>
         new(key,section,name,help ?? "Plain display text.",scopes,SettingKind.Text,value,
             s=>(ValidText(s,max,value.Length!=0,value),s.Trim()),s=>s,permission,print);
+
+    private static SettingKey<string> ReversalPolicy(string direction)=>Choice($"AdjustmentReversals.{direction}.Approval",RefundAdjustmentPolicies,
+        $"{direction} adjustment reversal approval","Approval Required for All",Company,
+        ["Permission Based Only","Approval Required for All","Approval Required Above Threshold"]);
+
+    private static SettingKey<long> ReversalThreshold(string direction)=>new($"AdjustmentReversals.{direction}.ThresholdMinor",
+        RefundAdjustmentPolicies,$"{direction} reversal approval threshold (paise)","Separate approval is required strictly above this amount. Independent requests are evaluated separately.",Company,
+        SettingKind.Number,0L,value=>(long.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out var parsed)&&parsed>=0,parsed),
+        value=>value.ToString(CultureInfo.InvariantCulture));
+
+    private static SettingKey<string> AdjustmentPolicy(string direction)=>Choice($"Adjustments.{direction}.Approval",RefundAdjustmentPolicies,
+        $"{direction} adjustment approval","Approval Required for All",Company,
+        ["Permission Based Only","Approval Required for All","Approval Required Above Threshold"]);
+
+    private static SettingKey<long> AdjustmentThreshold(string direction)=>new($"Adjustments.{direction}.ThresholdMinor",
+        RefundAdjustmentPolicies,$"{direction} approval threshold (paise)","Separate approval is required strictly above this amount. Independent requests are evaluated separately.",Company,
+        SettingKind.Number,0L,value=>(long.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out var parsed)&&parsed>=0,parsed),
+        value=>value.ToString(CultureInfo.InvariantCulture));
 
     private static SettingKey<string> Choice(string key,string section,string name,string value,SettingScope scopes,string[] choices,
         string? permission=null,bool print=false,Func<string,string>? normalize=null) =>

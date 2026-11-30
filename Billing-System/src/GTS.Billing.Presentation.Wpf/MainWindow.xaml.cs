@@ -39,11 +39,15 @@ public partial class MainWindow : Window
         SettingsViewModel? settings=null,ApplicationSettingsService? settingsService=null,UnitBrandViewModel? unitBrand=null,
         TaxViewModel? tax=null,NumberingViewModel? numbering=null,SalesInvoiceViewModel? sales=null,
         ProductVariantService? variants=null,EnvelopePrintingViewModel? envelope=null,
-        GTS.Billing.Printing.EnvelopePrintService? envelopePrinter=null)
+        GTS.Billing.Printing.EnvelopePrintService? envelopePrinter=null,CustomerLedgerService? customerLedger=null)
     {
         SettingsDisplay.Instance.Apply(ResolvedSettings.Empty);
         InitializeComponent();
         DataContext = viewModel;
+        CustomerLedgerPanel.Configure(customerLedger,lifetime.Token);
+        if(sales is not null) CustomerLedgerPanel.OpenOutstandingInvoice=sales.OpenLedgerInvoiceAsync;
+        CustomerLedgerPanel.ReceiptCompanyCaption=()=>CurrentCompanyIndicator.Text;
+        CustomerLedgerPanel.SectionSelected+=QueueLeftNavigationRefresh;
         SettingsDisplay.Instance.Changed+=(_,_)=>ApplyNavigationPosition();
         viewModel.PropertyChanged+=(_,e)=>
         {
@@ -83,6 +87,20 @@ public partial class MainWindow : Window
         UnitBrandPanel.DataContext = unitBrand;
         TaxPanel.DataContext=tax;
         NumberingPanel.DataContext=numbering;
+        Guid? closingShortcutYear=null;
+        if(numbering is not null)
+        {
+            numbering.CompanyCaption=()=>CurrentCompanyIndicator.Text;
+            CustomerLedgerPanel.FinancialYearClosingShortcut.Click+=(_,_) =>
+            {
+                var target=ShellViewModel.ModuleCatalog.FirstOrDefault(m=>m.Code=="financialyear");
+                if(target is not null && viewModel.CanNavigate(target))
+                {
+                    closingShortcutYear=(CustomerLedgerPanel.Year.SelectedItem as CustomerLedgerOption)?.Id;
+                    viewModel.NavigateCommand.Execute(target);
+                }
+            };
+        }
         SalesPanel.DataContext=sales;
         if(envelope is not null) EnvelopePanel.Configure(envelope,settingsService,envelopePrinter,
             ()=>viewModel.NavigateCommand.Execute(viewModel.Dashboard));
@@ -142,6 +160,7 @@ public partial class MainWindow : Window
             var isNumbering=NumberingModule(viewModel.SelectedModule.Code) is not null;
             var isSales=viewModel.SelectedModule.Code=="invoice";
             var isEnvelope=viewModel.SelectedModule.Code=="envelope-printing";
+            var isLedger=viewModel.SelectedModule.Code=="customer-ledger";
             var isSecurity=viewModel.SelectedModule.Code=="users";
             var isSettings=viewModel.SelectedModule.Code=="settings";
             CatalogPanel.Visibility = isCatalog ? Visibility.Visible : Visibility.Collapsed;
@@ -151,9 +170,11 @@ public partial class MainWindow : Window
             SalesPanel.Visibility=isSales?Visibility.Visible:Visibility.Collapsed;
             EnvelopePanel.Visibility=isEnvelope?Visibility.Visible:Visibility.Collapsed;
             envelope?.Open(isEnvelope);
+            CustomerLedgerPanel.Visibility=isLedger?Visibility.Visible:Visibility.Collapsed;
+            CustomerLedgerPanel.SetOpen(isLedger);
             SecurityPanel.Visibility=isSecurity?Visibility.Visible:Visibility.Collapsed;
             SettingsPanel.Visibility=isSettings?Visibility.Visible:Visibility.Collapsed;
-            PlannedPanel.Visibility = isCompany || isCustomer || isCatalog || isSecurity || isSettings || isUnitBrand || isTax || isNumbering || isSales || isEnvelope ? Visibility.Collapsed : Visibility.Visible;
+            PlannedPanel.Visibility = isCompany || isCustomer || isCatalog || isSecurity || isSettings || isUnitBrand || isTax || isNumbering || isSales || isEnvelope || isLedger ? Visibility.Collapsed : Visibility.Visible;
             if(isSales && authentication.Page==AuthenticationPage.Shell && sales is not null) await sales.OpenAsync();
             else sales?.Clear();
             if(isNumbering && authentication.Page==AuthenticationPage.Shell) await OpenNumberingAsync();
@@ -222,6 +243,8 @@ public partial class MainWindow : Window
                 }
                 else if (authentication.Page != AuthenticationPage.Shell)
                 {
+                    closingShortcutYear=null;
+                    numbering?.EndClosingSession();
                     wasSignedIn = false;
                     accessRequest++;
                     settingsRequest++;
@@ -301,8 +324,12 @@ public partial class MainWindow : Window
             unitBrand?.SetAccess(value);
             tax?.SetAccess(value);
             numbering?.SetAccess(value);
+            CustomerLedgerPanel.FinancialYearClosingShortcut.Visibility=numbering is not null &&
+                value.Allows("FinancialYear.View") && value.Allows("CustomerLedger.View") &&
+                value.Allows("CustomerLedger.ViewFinancials") ? Visibility.Visible : Visibility.Collapsed;
             sales?.SetAccess(value);
             envelope?.SetAccess(value);
+            CustomerLedgerPanel.SetAccess(value);
             security?.SetAccess(value);
             settings?.SetAccess(value);
             viewModel.SetAccess(value);
@@ -320,7 +347,11 @@ public partial class MainWindow : Window
         {
             if(numbering is null || NumberingModule(viewModel.SelectedModule.Code) is not NumberingMaster master) return;
             NumberingPanel.ConfigureColumns(master);
+            var shortcut=closingShortcutYear;
+            closingShortcutYear=null;
             await numbering.OpenAsync(master);
+            if(master==NumberingMaster.Years && shortcut is Guid year && viewModel.SelectedModule.Code=="financialyear")
+                await numbering.OpenClosingForYearAsync(year);
         }
         async Task OpenTaxAsync()
         {
@@ -441,11 +472,14 @@ public partial class MainWindow : Window
     {
         var expanded=LeftNavigationItems.Children.OfType<Expander>()
             .Where(section=>section.IsExpanded).Select(section=>section.Tag).ToHashSet();
+        var ledgerExpanded=LeftNavigationItems.Children.OfType<Expander>()
+            .Select(section=>section.Content).OfType<StackPanel>().SelectMany(panel=>panel.Children.OfType<Expander>())
+            .Any(section=>Equals(section.Tag,"customer-ledger") && section.IsExpanded);
         LeftNavigationItems.Children.Clear();
 
-        Button Page(string title,PlannedModule module,bool nested)
+        Button Page(string title,PlannedModule module,bool nested,bool? selection=null)
         {
-            var selected=module==model.SelectedModule;
+            var selected=selection??module==model.SelectedModule;
             var button=new Button
             {
                 Content=new TextBlock {Text=selected?$"●  {title}":title,TextWrapping=TextWrapping.Wrap},
@@ -465,7 +499,41 @@ public partial class MainWindow : Window
         {
             if (entries.Count==0) return;
             var pages=new StackPanel();
-            foreach (var entry in entries) pages.Children.Add(Page(entry.Title,entry.Module,true));
+            foreach (var entry in entries)
+            {
+                if(entry.Module.Code!="customer-ledger") {pages.Children.Add(Page(entry.Title,entry.Module,true));continue;}
+                var ledgerPages=new StackPanel();
+                void AddLedgerPage(string caption,CustomerLedgerAction action)
+                {
+                    var button=Page(caption,entry.Module,true,
+                        model.SelectedModule==entry.Module && CustomerLedgerPanel.SelectedSection==action);
+                    button.Command=null;
+                    button.Click+=(_,_)=>
+                    {
+                        model.NavigateCommand.Execute(entry.Module);
+                        if(model.SelectedModule==entry.Module) CustomerLedgerPanel.SelectSection(action);
+                    };
+                    ledgerPages.Children.Add(button);
+                }
+                if(model.CanAccessLedgerSection("ViewFinancials")) AddLedgerPage("Dashboard",CustomerLedgerAction.Dashboard);
+                if(model.CanAccessLedgerSection("ManageOpeningBalance")) AddLedgerPage("Opening balances",CustomerLedgerAction.PostOpening);
+                if(model.CanAccessLedgerSection("ViewFinancials")) AddLedgerPage("Statement",CustomerLedgerAction.Statement);
+                if(model.CanAccessLedgerSection("ViewOpeningHistory") || model.CanAccessLedgerSection("ViewPostingHistory"))
+                    AddLedgerPage("Posting history",CustomerLedgerAction.History);
+                if(model.CanAccessReceiptDrafts) AddLedgerPage("Customer receipts",CustomerLedgerAction.ReceiptDrafts);
+                if(model.CanAccessCheques) AddLedgerPage("Cheque management",CustomerLedgerAction.Cheques);
+                if(model.CanAccessAllocations) AddLedgerPage("Payment allocation",CustomerLedgerAction.AllocationOptions);
+                if(model.CanAccessReceiptHistory) AddLedgerPage("Receipt history",CustomerLedgerAction.ReceiptHistory);
+                if(model.CanAccessRefunds) AddLedgerPage("Advance refunds",CustomerLedgerAction.RefundDrafts);
+                if(model.CanAccessAdjustments) AddLedgerPage("Debit/Credit adjustments",CustomerLedgerAction.Adjustments);
+                if(model.CanAccessRefunds || model.CanAccessAdjustmentApprovals || model.CanAccessAdjustmentReversalApprovals)
+                    AddLedgerPage("Pending approvals",CustomerLedgerAction.RefundRequests);
+                if(model.CanAccessFinancialHistory) AddLedgerPage("Refund & Adjustment History",CustomerLedgerAction.FinancialHistory);
+                if(model.CanAccessLedgerSection("ViewFinancials")) AddLedgerPage("Outstanding and Ageing",CustomerLedgerAction.Outstanding);
+                pages.Children.Add(new Expander {Tag="customer-ledger",Header=entry.Title,Content=ledgerPages,
+                    Margin=new Thickness(8,3,0,3),HorizontalContentAlignment=HorizontalAlignment.Stretch,
+                    IsExpanded=ledgerExpanded || model.SelectedModule==entry.Module});
+            }
             LeftNavigationItems.Children.Add(new Expander
             {
                 Tag=key,Header=title,Content=pages,HorizontalContentAlignment=HorizontalAlignment.Stretch,

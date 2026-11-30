@@ -22,10 +22,18 @@ public sealed class DevelopmentDatabase(IDatabaseLocation location) : IDevelopme
     private string PathValue => location.GetAbsolutePath();
     private string MarkerPath => PathValue + ".installation.json";
 
-    public BillingDbContext OpenExisting()
+    public BillingDbContext OpenExisting()=>OpenExisting(null);
+
+    internal BillingDbContext OpenExistingReadOnly()
     {
         _ = ExpectedInstallationId();
-        return CreateContext(PathValue, false);
+        return CreateContext(PathValue, false, null, readOnly:true);
+    }
+
+    internal BillingDbContext OpenExisting(Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor? interceptor)
+    {
+        _ = ExpectedInstallationId();
+        return CreateContext(PathValue, false, interceptor);
     }
 
     internal Guid ExpectedInstallationId()
@@ -42,17 +50,21 @@ public sealed class DevelopmentDatabase(IDatabaseLocation location) : IDevelopme
         return marker.InstallationId;
     }
 
-    public static BillingDbContext CreateContext(string path, bool allowCreate = false)
+    public static BillingDbContext CreateContext(string path, bool allowCreate = false)=>CreateContext(path,allowCreate,null);
+
+    private static BillingDbContext CreateContext(string path,bool allowCreate,Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor? interceptor,bool readOnly=false)
     {
         var connection = new SqliteConnectionStringBuilder
         {
             DataSource = path,
-            Mode = allowCreate ? SqliteOpenMode.ReadWriteCreate : SqliteOpenMode.ReadWrite,
+            Mode = readOnly ? SqliteOpenMode.ReadOnly : allowCreate ? SqliteOpenMode.ReadWriteCreate : SqliteOpenMode.ReadWrite,
             ForeignKeys = true,
             Pooling = false,
             DefaultTimeout = 5
         };
-        return new BillingDbContext(new DbContextOptionsBuilder<BillingDbContext>().UseSqlite(connection.ToString()).Options);
+        var options=new DbContextOptionsBuilder<BillingDbContext>().UseSqlite(connection.ToString());
+        if(interceptor is not null) options.AddInterceptors(interceptor);
+        return new BillingDbContext(options.Options);
     }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)

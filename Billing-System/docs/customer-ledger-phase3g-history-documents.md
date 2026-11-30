@@ -1,0 +1,23 @@
+# Customer Ledger Phase 3G
+
+Refund & Adjustment History lists one row per authorized official document. Its document totals cover all matching rows before pagination. The UI can sort by effective date, official number, or original amount, with document type and identity as stable tie-breaks. Payment mode and instrument criteria match a payment line and include the parent once. Number search accepts the official number or internal request ID. For an adjustment, the official number is also the original reference used by its reversals. Reversal, cheque, funding assignment and restoration events appear in the lifecycle view and separate lifecycle exports.
+
+Effective reporting uses ledger dates and includes later recorded corrections when their financial date falls on or before the selected as-of date. A UTC posting range filters original documents by their actual posting time. It does not reconstruct what an operator could have known at that earlier UTC instant. A scheduled refund debit cancelled before its financial date retains the compensating credit at the financial offset date, and the timeline shows the earlier operational release. Posted amount, gross effective amount, reversals, net, pending and scheduled funds, released unpaid funding, and present operational encumbrances are separate measures. Adjustment commitments and reversible capacity are present operational measures. Neither the history totals nor exports calculate an authoritative customer balance, invoice outstanding, or refundable receipt advance.
+
+History uses company-scoped projections and batched child queries. Company and date indexes support original document criteria. Status and payment criteria, aggregation and sorting are applied to materialized matching candidates before pagination. Broad queries and complete lifecycle exports therefore still have a memory cost proportional to the matching history. Excel uses typed dates and currency cells. CSV uses UTF-8 with quoting and formula-injection protection. The existing Statement and Posting History remain on the ledger-based path with the Phase 3F offset-pair and incomplete-history protections. No separate Statement export subsystem exists in the inspected WPF source.
+
+The Super Admin Refund & Adjustment Policies section groups the five existing policies and their threshold and self-approval controls while preserving keys and defaults. A request at the threshold does not require threshold-based approval. Independent requests are evaluated separately. Existing numbering definitions already expose all three official document types. Internal correction references use existing immutable event identities and require no numbering series.
+
+Original Posting Copy uses an immutable identity and financial payload staged in the posting transaction with the original official number. It includes billing addresses when available and a frozen copy of the configured primary logo when enabled, following the receipt identity storage convention. Each official document stores at most one logo. Historical records without a snapshot remain visible in history but cannot be rendered as posting-time documents. Current Status Copy retains the original identity and values and adds the date-qualified lifecycle. Correction acknowledgements distinguish a financial reversal from a future-effective cancellation and expose reason and evidence only with audit permission. Printing and PDF use the A4 Windows print queue workflow. Email and WhatsApp actions prepare text for manual attachment and sending.
+
+Migration `20261125000700_RefundAdjustmentDocumentIdentity` adds the identity table, restrictive official-number reference, immutable row guards, a history permission module and four history date indexes on existing refund and adjustment tables. It does not rebuild the ledger or backfill document identities. Phase 3H must review and integrate the pending chain in this order:
+
+1. `20261125000100_CustomerAdvanceRefundFoundation`
+2. `20261125000200_CustomerRefundApproval`
+3. `20261125000300_CustomerRefundPosting`
+4. `20261125000400_CustomerRefundChequeReversals`
+5. `20261125000500_CustomerFinancialAdjustments`
+6. `20261125000600_CustomerAdjustmentReversals`
+7. `20261125000700_RefundAdjustmentDocumentIdentity`
+
+The installed development database remains at 23 migrations through `20261124000800_ReceiptDocumentIdentity`. Read-only inspection showed Ready, 17 issued invoices, 5 invoice drafts, zero ledger entries, SQLite integrity ok and zero foreign-key violations. Source review and WPF compilation do not verify live posting, query execution against the Phase 3 schema, actual document rendering or printing.

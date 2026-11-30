@@ -2,7 +2,7 @@ using GTS.Billing.Domain;
 
 namespace GTS.Billing.Application;
 
-public enum SalesAction { List, Options, View, Preview, Save, Finalize, PrintPreview, Print, PrintToPdf, CustomerAddresses, PrepareFinalization, DeleteDraft, CancelInvoice }
+public enum SalesAction { List, Options, View, Preview, Save, Finalize, PrintPreview, Print, PrintToPdf, CustomerAddresses, PrepareFinalization, DeleteDraft, CancelInvoice, PreviewCancellation }
 public sealed record SalesChoice(Guid Id,string Label,Guid? Scope=null,Guid? SecondaryScope=null,decimal? Price=null,bool Inclusive=false,
     string? Code=null,string? Sku=null,string? ProductName=null,string? Brand=null,decimal? Mrp=null,
     string? ProductKind=null,string? Hsn=null,decimal? GstRate=null,Guid? TaxClassificationId=null,string? TaxContext=null,
@@ -100,12 +100,14 @@ public sealed record SalesRequest(SalesAction Action,Guid? Company=null,Guid? Id
     string? Confirmation=null,FinalizeDocumentNumberRequest? ExpectedNumbering=null,string? PrintTemplateCode=null,
     IReadOnlyList<SalesProductCompletion>? ProductCompletions=null,Guid? CreateDraftId=null,
     SalesIntent? Category=null,string? InvoiceNumberSearch=null,string? CustomerSearch=null,
-    bool? Cancelled=null,string? CancellationReason=null);
+    bool? Cancelled=null,string? CancellationReason=null,bool ConfirmedNoExternalGstRegistration=false);
+public sealed record SalesCancellationPreview(string Company,string Customer,string Invoice,decimal InvoiceTotal,
+    decimal OriginalDebit,DateOnly Date,IReadOnlyList<AllocationLine> Releases,decimal ResultingAdvance,string Confirmation);
 public sealed record SalesResult(CompanyOutcome Outcome,Guid? Company=null,string? Message=null,IReadOnlyList<SalesRow>? Rows=null,
     SalesRow? Row=null,SalesDraft? Draft=null,SalesOptions? Options=null,SalesInvoiceSnapshot? Snapshot=null,string? Confirmation=null,
     FinalizedDocumentNumber? Allocation=null,IReadOnlyList<string>? Audit=null,InvoicePrintModel? PrintModel=null,
     IReadOnlyList<SalesFieldError>? FieldErrors=null,SalesCustomerAddresses? CustomerAddresses=null,
-    IReadOnlyList<SalesLineEstimate>? PendingGstLines=null);
+    IReadOnlyList<SalesLineEstimate>? PendingGstLines=null,SalesCancellationPreview? Cancellation=null);
 
 public sealed record SalesLineEstimate(decimal Gross,decimal Discount,decimal? Taxable,decimal? Tax,decimal? Total,
     AppliedTaxSnapshot? EstimatedSplit=null,SalesAmounts? EstimatedAmounts=null);

@@ -348,6 +348,27 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
         new InvoicePreviewWindow(model,false,false,false,(_,_)=>Task.FromResult(new SalesResult(CompanyOutcome.Forbidden))).ShowDialog();
         return null;
     }
+    internal async Task OpenLedgerInvoiceAsync(Guid requestedCompany,Guid invoice,Func<bool> isCurrent)
+    {
+        var expected=access;
+        if(expected.CurrentCompanyId!=requestedCompany || !expected.CanNavigate("invoice")) return;
+        var data=await Send(new(SalesAction.View,requestedCompany,invoice));
+        if(!isCurrent() || !access.EquivalentTo(expected)) return;
+        if(data.Outcome!=CompanyOutcome.Success || data.Row is not {Finalized:true})
+        {
+            MessageBox.Show(data.Message??"The issued invoice is unavailable.");
+            return;
+        }
+        var choices=await Send(new(SalesAction.Options,requestedCompany));
+        if(!isCurrent() || !access.EquivalentTo(expected)) return;
+        if(choices.Options is not { } invoiceOptions)
+        {
+            MessageBox.Show(choices.Message??"The invoice view is unavailable.");
+            return;
+        }
+        SalesInvoiceReadView.Create(data,invoiceOptions).ShowDialog();
+    }
+
     private async Task OpenRecord(SalesRow? row,bool readOnly)
     {
         if(company is not Guid current || options is null) return;
@@ -458,7 +479,23 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
     private async Task CancelInvoiceAsync()
     {
         if(company is not Guid current || Selected is not {Finalized:true,Cancelled:false} row) return;
-        var dialog=new MeasureEditorDialog($"Cancel invoice {row.Number}",false){Height=430};
+        var revision=generation;
+        Busy=true;
+        SalesResult response;
+        try {response=await Send(new(SalesAction.PreviewCancellation,current,row.Id,row.Version));}
+        finally {Busy=false;}
+        if(revision!=generation || company!=current) return;
+        if(!Accept(response) || response.Cancellation is not { } preview) return;
+        var dialog=new MeasureEditorDialog($"Cancel invoice {row.Number}",false){Height=640,Width=760};
+        dialog.Text("Company and customer",$"{preview.Company} · {preview.Customer}",250,true);
+        dialog.Text("Invoice and date",$"{preview.Invoice} · Cancellation {preview.Date:dd MMM yyyy}",140,true);
+        dialog.Text("Invoice total and original debit",$"₹{preview.InvoiceTotal:N2} · ₹{preview.OriginalDebit:N2} Dr",140,true);
+        dialog.Text("Known available advance after release",$"₹{preview.ResultingAdvance:N2}",140,true);
+        var release=new DataGrid {ItemsSource=preview.Releases,AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,Height=140};
+        release.Columns.Add(new DataGridTextColumn {Header="Receipt",Binding=new System.Windows.Data.Binding("Receipt")});
+        release.Columns.Add(new DataGridTextColumn {Header="Release (₹)",Binding=new System.Windows.Data.Binding("Amount"){StringFormat="N2"}});
+        dialog.AddCard("Allocations to release",release);
+        dialog.Text("Payment treatment","Cancellation releases allocated funds as advance. No refund is issued.",160,true);
         var reason=dialog.Text("Cancellation reason *","",250);
         string? confirmedReason=null;
         dialog.Save(()=>
@@ -466,7 +503,7 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
             var text=reason.Text.Trim();
             if(text.Length==0 || text.Any(char.IsControl))
                 return Task.FromResult<string?>("Enter a cancellation reason on a single line.");
-            if(MessageBox.Show(dialog,$"Cancel invoice {row.Number}? Its original number and history will be retained.",
+            if(MessageBox.Show(dialog,$"Cancel invoice {row.Number} and release ₹{preview.Releases.Sum(x=>x.Amount):N2}? Continue only if you have verified it was never registered or reported externally for GST. No refund will be issued.",
                 "Confirm invoice cancellation",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)
                 return Task.FromResult<string?>("Cancellation has not been applied.");
             confirmedReason=text;
@@ -474,7 +511,8 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
         },"Cancel invoice");
         dialog.ShowDialog();
         if(confirmedReason is not null && company==current)
-            await ChangeInvoiceStatusAsync(new(SalesAction.CancelInvoice,current,row.Id,row.Version,CancellationReason:confirmedReason),
+            await ChangeInvoiceStatusAsync(new(SalesAction.CancelInvoice,current,row.Id,row.Version,Confirmation:preview.Confirmation,CancellationReason:confirmedReason,
+                ConfirmedNoExternalGstRegistration:true),
                 $"Invoice {row.Number} cancelled.");
     }
 

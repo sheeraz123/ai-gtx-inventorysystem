@@ -63,7 +63,7 @@ public sealed class CustomerViewModel : ObservableObject,IDisposable
     public string AuditCaption {get=>audit;private set=>SetProperty(ref audit,value);}
     private string readiness="";
     public string InvoiceReadiness {get=>readiness;private set=>SetProperty(ref readiness,value);}
-    public string FinancialAvailability=>"Available after invoicing/accounting implementation. Ledger, invoice/receipt history, outstanding, ageing, credit/debit notes and statements are unavailable.";
+    public string FinancialAvailability=>"Use Customer Ledger to view posted balances and statements. Opening balance drafts on this screen do not affect the ledger.";
     public string OpeningExplanation=>"DRAFT ONLY — Debit: customer owes the business; Credit: business owes the customer. This is not a posted ledger entry or an outstanding total.";
     public string CreditWarning=>CreditFields.Single(x=>x.Name=="CreditHold").Checked?
         (SettingsDisplay.Current.Get(SettingsRegistry.CreditWarning)?"CREDIT HOLD — customer is not offered for new invoice selection. No live receivables check is available.":"CREDIT HOLD"):

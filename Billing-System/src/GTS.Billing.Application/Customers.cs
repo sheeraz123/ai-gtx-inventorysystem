@@ -35,7 +35,7 @@ public sealed record OpeningBalanceImportCandidate(Guid CompanyId,Guid CustomerI
 public sealed record CustomerFinancialAvailability(bool Available,decimal? OutstandingBalance,string Message);
 public interface ICustomerFinancialSource
 {
-    Task<CustomerFinancialAvailability> GetAvailabilityAsync(Guid companyId,Guid customerId,CancellationToken ct);
+    Task<CustomerFinancialAvailability> GetAvailabilityAsync(Guid companyId,Guid customerId,AuthenticatedIdentity actor,CancellationToken ct);
 }
 public sealed record CustomerResult(CustomerOutcome Outcome,CustomerCompanyContext? Context=null,CustomerDetail? Detail=null,
     CustomerPage? Page=null,IReadOnlyDictionary<string,string>? Errors=null,IReadOnlyList<CustomerDuplicateWarning>? Warnings=null,
@@ -131,7 +131,7 @@ public sealed class CustomerService(AuthenticationService authentication,ICustom
                 var result=await store.ExecuteAsync(new(CustomerOperation.Get,company,customer),actor,ct);
                 if(result.Outcome==CustomerOutcome.SessionRequired) throw new UnauthorizedAccessException();
                 if(result.Outcome!=CustomerOutcome.Success) return new CustomerFinancialAvailability(false,null,"Customer financial information is unavailable for the current company.");
-                return await financial.GetAvailabilityAsync(company,customer,ct);
+                return await financial.GetAvailabilityAsync(company,customer,actor,ct);
             },ct);
         }
         catch(UnauthorizedAccessException) {return new(false,null,"Sign in to access customer information.");}

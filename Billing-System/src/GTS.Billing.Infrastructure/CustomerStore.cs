@@ -10,12 +10,13 @@ namespace GTS.Billing.Infrastructure;
 
 public sealed class UnconfiguredCustomerFinancialSource : ICustomerFinancialSource
 {
-    public Task<CustomerFinancialAvailability> GetAvailabilityAsync(Guid companyId,Guid customerId,CancellationToken ct)
+    public Task<CustomerFinancialAvailability> GetAvailabilityAsync(Guid companyId,Guid customerId,AuthenticatedIdentity actor,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult(new CustomerFinancialAvailability(false,null,"Available after invoicing/accounting implementation. No ledger or outstanding balance exists in this module."));
+        return Task.FromResult(new CustomerFinancialAvailability(false,null,"Customer ledger information is unavailable."));
     }
 }
+
 
 public sealed class CustomerStore(DevelopmentDatabase database) : ICustomerStore
 {
