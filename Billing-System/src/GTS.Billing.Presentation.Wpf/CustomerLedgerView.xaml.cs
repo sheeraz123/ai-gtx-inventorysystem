@@ -15,9 +15,64 @@ public partial class CustomerLedgerView : UserControl
     private CustomerLedgerOption? selected;
     private bool open,busy;
     private int generation;
+    private int workspaceRevision;
     private int positionRequest;
     private Guid operation=Guid.NewGuid();
     internal event Action? SectionSelected;
+    internal Action? OpenFinancialYearClosing {get;set;}
+    internal bool NavigationBusy=>busy;
+    internal bool ConfirmLeavingForClosing() => !busy && (!open ||
+        MessageBox.Show(Window.GetWindow(this),
+            "Opening Financial Year Closing leaves the Customer Ledger workspace and clears any unsaved inputs. Continue?",
+            "Open Financial Year Closing",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes);
+
+    internal IEnumerable<(string Caption,string Icon,CustomerLedgerAction Action,TabItem Section)> Destinations()
+    {
+        yield return ("Dashboard","\uE80F",CustomerLedgerAction.Dashboard,DashboardTab);
+        yield return ("Statement","\uE8EF",CustomerLedgerAction.Statement,StatementTab);
+        yield return ("Opening Balances","\uE823",CustomerLedgerAction.PostOpening,OpeningTab);
+        yield return ("Posting History","\uE81C",CustomerLedgerAction.History,HistoryTab);
+        yield return ("Receipts","\uE8A5",CustomerLedgerAction.ReceiptDrafts,ReceiptTab);
+        yield return ("Cheque Management","\uE8C7",CustomerLedgerAction.Cheques,ChequeTab);
+        yield return ("Payment Allocation","\uE8AB",CustomerLedgerAction.AllocationOptions,AllocationTab);
+        yield return ("Receipt History","\uE81C",CustomerLedgerAction.ReceiptHistory,ReceiptHistoryTab);
+        yield return ("Advance Refunds","\uE7A7",CustomerLedgerAction.RefundDrafts,RefundTab);
+        yield return ("Debit/Credit Adjustments","\uE8AB",CustomerLedgerAction.Adjustments,AdjustmentTab);
+        yield return ("Pending Approvals","\uE73A",CustomerLedgerAction.RefundRequests,RefundApprovalsTab);
+        yield return ("Refund & Adjustment History","\uE81C",CustomerLedgerAction.FinancialHistory,FinancialHistoryTab);
+        yield return ("Outstanding & Ageing","\uE9D9",CustomerLedgerAction.Outstanding,OutstandingTab);
+    }
+
+    internal void RefreshWorkspaceNavigation()
+    {
+        WorkspaceDestinations.Items.Clear();
+        foreach(var destination in Destinations().Where(item=>item.Section.Visibility==Visibility.Visible))
+        {
+            var item=new MenuItem {Header=destination.Caption,IsCheckable=true,IsChecked=SelectedSection==destination.Action};
+            item.Click+=(_,_)=>SelectSection(destination.Action);
+            WorkspaceDestinations.Items.Add(item);
+        }
+        if(OpenFinancialYearClosing is not null)
+        {
+            var item=new MenuItem {Header="Financial Year Closing"};
+            item.Click+=(_,_)=>OpenFinancialYearClosing?.Invoke();
+            WorkspaceDestinations.Items.Add(item);
+        }
+        WorkspaceDestinations.IsEnabled=WorkspaceDestinations.HasItems;
+        UpdateWorkspaceHeader();
+    }
+
+    internal void ShowWorkspaceMenu(bool show)=>WorkspaceMenu.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+
+    private void UpdateWorkspaceHeader()
+    {
+        if(WorkspaceTitle is null || Sections is null) return;
+        var caption=Destinations().FirstOrDefault(item=>ReferenceEquals(item.Section,Sections.SelectedItem)).Caption;
+        WorkspaceBreadcrumb.Text=caption is null?"Customer Ledger":$"Customer Ledger / {caption}";
+        WorkspaceTitle.Text=caption=="Dashboard"?"Customer Ledger Dashboard":caption??"Customer Ledger";
+        var scope=ReceiptCompanyCaption?.Invoke();
+        WorkspaceScope.Text=Year?.SelectedItem is CustomerLedgerOption year?$"{scope}  •  {year.Label}":scope??"";
+    }
 
     internal CustomerLedgerAction SelectedSection=>Sections.SelectedItem==DashboardTab?CustomerLedgerAction.Dashboard:
         Sections.SelectedItem==OpeningTab?CustomerLedgerAction.PostOpening:
@@ -123,8 +178,9 @@ public partial class CustomerLedgerView : UserControl
         ApplyReceiptEditability();
         ReverseButton.Visibility=Can("ManageOpeningBalance") && Can("ViewOpeningHistory")?Visibility.Visible:Visibility.Collapsed;
         if(Sections.SelectedItem is not TabItem {Visibility:Visibility.Visible})
-            Sections.SelectedItem=Sections.Items.OfType<TabItem>().FirstOrDefault(x=>x.Visibility==Visibility.Visible);
+            Sections.SelectedItem=Destinations().FirstOrDefault(x=>x.Section.Visibility==Visibility.Visible).Section;
         ApplyDashboardLinks();
+        RefreshWorkspaceNavigation();
     }
 
     private async Task LoadYearsAsync()
@@ -163,6 +219,7 @@ public partial class CustomerLedgerView : UserControl
 
     private void YearChanged(object sender,SelectionChangedEventArgs e)
     {
+        UpdateWorkspaceHeader();
         if(Cutoff is null || AsOf is null) return;
         var year=Year.SelectedItem as CustomerLedgerOption;
         Cutoff.Text=year?.Start?.AddDays(-1).ToString("dd MMM yyyy",CultureInfo.CurrentCulture)??"";
@@ -350,11 +407,13 @@ public partial class CustomerLedgerView : UserControl
     {
         if(service is not { } ledger) return null;
         var version=generation;
+        var workspace=workspaceRevision;
         if(write){busy=true;IsEnabled=false;}
         try
         {
             var result=await Task.Run(()=>ledger.ExecuteAsync(request,lifetime),lifetime);
-            return open && version==generation?result:null;
+            return open && version==generation &&
+                (write || request.Action==CustomerLedgerAction.Options || workspace==workspaceRevision)?result:null;
         }
         catch(OperationCanceledException){return null;}
         finally {if(write){busy=false;IsEnabled=true;}}
@@ -365,6 +424,7 @@ public partial class CustomerLedgerView : UserControl
 
     internal void SelectSection(CustomerLedgerAction action)
     {
+        if(!open || busy) return;
         var section=action switch
         {
             CustomerLedgerAction.Dashboard=>DashboardTab,
@@ -387,8 +447,11 @@ public partial class CustomerLedgerView : UserControl
     private void SectionChanged(object sender,SelectionChangedEventArgs e)
     {
         if(!ReferenceEquals(e.Source,Sections)) return;
+        workspaceRevision++;
+        Notice.Text="";
         if(Sections.SelectedItem==DashboardTab) LoadDashboardOnEntry();
         else ClearDashboard();
+        if(WorkspaceDestinations is not null) RefreshWorkspaceNavigation();
         SectionSelected?.Invoke();
     }
 }

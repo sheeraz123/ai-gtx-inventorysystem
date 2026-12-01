@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GTS.Billing.Application;
@@ -41,17 +42,21 @@ public partial class SalesInvoiceView : UserControl
         Grid.SetColumnSpan(InvoiceGrid,split?1:3);
         if(split) DetailPanel.IsExpanded=true;
 
+        NewInvoiceHost.Content=CreateAction("New",Rule("Actions.New"));
+        RefreshHost.Content=CreateAction("Refresh",Rule("Actions.Refresh"));
+        BuildToolbar(SearchDateHost,"Filters",false,(id,rule)=>CreateFilter(id,rule,classic),
+            id=>id is "Search" or "From" or "To");
         BuildToolbar(FilterHost,"Filters",settings.Get(SettingsRegistry.InvoiceFilterArrangement)=="Stacked",
-            (id,rule)=>CreateFilter(id,rule,classic));
+            (id,rule)=>CreateFilter(id,rule,classic),id=>id is not ("Search" or "From" or "To"));
         BuildToolbar(ActionHost,"Actions",settings.Get(SettingsRegistry.InvoiceActionArrangement)=="Stacked",
-            (id,rule)=>CreateAction(id,rule));
+            CreateAction,id=>id is not ("New" or "Refresh"));
 
         InvoiceGrid.Columns.Clear();
         foreach(var (id,rule) in Rules("Columns"))
         {
             var numeric=id is "Tax" or "Taxable" or "Total";
             var column=new DataGridTextColumn {Header=rule.Label,Width=rule.Width,
-                Binding=new Binding(id) {StringFormat=numeric?"N2":id=="Date"?"dd/MM/yyyy":null}};
+                SortMemberPath=id,Binding=new Binding(id) {StringFormat=numeric?"N2":id=="Date"?"dd/MM/yyyy":null}};
             if(numeric)
             {
                 var style=new Style(typeof(TextBlock));
@@ -63,16 +68,27 @@ public partial class SalesInvoiceView : UserControl
         }
     }
 
+    private void SortInvoices(object sender,DataGridSortingEventArgs e)
+    {
+        if(DataContext is not SalesInvoiceViewModel model) return;
+        e.Handled=true;
+        var direction=e.Column.SortDirection==ListSortDirection.Ascending
+            ?ListSortDirection.Descending:ListSortDirection.Ascending;
+        foreach(var column in InvoiceGrid.Columns) column.SortDirection=null;
+        e.Column.SortDirection=direction;
+        model.Sort(e.Column.SortMemberPath,direction);
+    }
+
     private static IEnumerable<(string Id,SalesListConfiguration.Rule Rule)> Rules(string group)=>
         SalesListConfiguration.Items.Where(item=>item.Key.StartsWith("SalesList."+group+".",StringComparison.Ordinal))
             .Select(item=>(Id:item.Key.Split('.')[2],Rule:SettingsDisplay.Current.Get(item)))
-            .Where(item=>item.Rule.Visible).OrderBy(item=>item.Rule.Order);
+            .Where(item=>item.Rule.Visible && (group!="Filters" || item.Id!="Status")).OrderBy(item=>item.Rule.Order);
 
     private static void BuildToolbar(ContentControl host,string group,bool stacked,
-        Func<string,SalesListConfiguration.Rule,FrameworkElement> create)
+        Func<string,SalesListConfiguration.Rule,FrameworkElement> create,Func<string,bool> include)
     {
         Panel panel=stacked?new StackPanel():new WrapPanel();
-        foreach(var (id,rule) in Rules(group)) panel.Children.Add(create(id,rule));
+        foreach(var (id,rule) in Rules(group).Where(item=>include(item.Id))) panel.Children.Add(create(id,rule));
         host.Content=panel;
     }
 
@@ -107,7 +123,7 @@ public partial class SalesInvoiceView : UserControl
         {
             var combo=new ComboBox {DisplayMemberPath="Label"};
             combo.SetBinding(ItemsControl.ItemsSourceProperty,id switch
-                {"Status"=>"Statuses","Year"=>"Years",_=>"SeriesChoices"});
+                {"Year"=>"Years",_=>"SeriesChoices"});
             combo.SetBinding(Selector.SelectedItemProperty,id);
             input=combo;
         }
@@ -127,6 +143,17 @@ public partial class SalesInvoiceView : UserControl
             "Finalize"=>"\uE73E","DeleteDraft"=>"\uE74D","CancelInvoice"=>"\uE711",_=>"\uE72C"
         });
         button.SetBinding(Button.CommandProperty,id+"Command");
+        button.ToolTip=rule.Label;
+        var status=id switch {"PrintPreview" or "CancelInvoice"=>0,"Edit" or "Finalize" or "DeleteDraft"=>1,_=>-1};
+        if(status>=0)
+        {
+            var style=new Style(typeof(Button),button.Style);
+            style.Setters.Add(new Setter(VisibilityProperty,Visibility.Collapsed));
+            var trigger=new DataTrigger {Binding=new Binding("StatusIndex"),Value=status};
+            trigger.Setters.Add(new Setter(VisibilityProperty,Visibility.Visible));
+            style.Triggers.Add(trigger);
+            button.Style=style;
+        }
         if(id=="New" && !SystemParameters.HighContrast)
         {
             button.SetResourceReference(BackgroundProperty,"Palette.InvoiceAccent");
@@ -153,8 +180,36 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
     private int generation;
     private bool loaded;
     public Action? SessionExpired {get;set;}
-    public IReadOnlyList<SalesStatusFilter> Statuses {get;}=[new("All statuses"),new("Finalized",true,false),new("Draft",false),
-        new("Cancelled",true,true)];
+    private const int PageSize=50;
+    private IReadOnlyList<SalesRow>? matching;
+    private readonly (int Count,decimal Taxable,decimal Tax,decimal Total)[] totals=new (int,decimal,decimal,decimal)[3];
+    private int page;
+    private PropertyDescriptor? sortColumn;
+    private ListSortDirection sortDirection;
+    [ObservableProperty] private int _statusIndex;
+    public string FinalizedTab=>TabLabel("Finalized",0);
+    public string DraftTab=>TabLabel("Draft",1);
+    public string CanceledTab=>TabLabel("Canceled",2);
+    public bool ShowEmpty=>matching is not null && Rows.Count==0;
+    private static int TabOf(SalesRow row)=>row.Cancelled?2:row.Finalized?0:1;
+    private string TabLabel(string label,int index)=>matching is null?label:$"{label} ({totals[index].Count})";
+    private int TabCount=>StatusIndex is >=0 and <3?totals[StatusIndex].Count:0;
+    public string StatusSummary
+    {
+        get
+        {
+            if(matching is null || StatusIndex is <0 or >2) return "Invoice totals unavailable";
+            var total=totals[StatusIndex];
+            var label=StatusIndex switch
+            {
+                1=>"Draft estimates",
+                2=>"Canceled invoices • historical original amounts",
+                _=>"Finalized invoices"
+            };
+            return $"{label}   |   Count {total.Count}   |   Taxable ₹{total.Taxable:N2}   |   Tax ₹{total.Tax:N2}   |   Total ₹{total.Total:N2}";
+        }
+    }
+    public string PageSummary=>TabCount==0?"":$"Showing {page*PageSize+1}–{page*PageSize+Rows.Count} of {TabCount} invoices";
     public IReadOnlyList<SalesCategoryFilter> Categories {get;}=[new("All Bills",null),new("Local Sale",SalesIntent.Local),
         new("Inter State Sale",SalesIntent.Interstate)];
     private static readonly SalesChoice All=new(Guid.Empty,"All");
@@ -170,7 +225,6 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
     [ObservableProperty] private SalesInvoiceSnapshot? _selectedDetail;
     public bool IsSplit=>SettingsDisplay.Current.Get(SettingsRegistry.InvoiceListLayout)==SalesListConfiguration.Split;
     [ObservableProperty] private string _message="";
-    [ObservableProperty] private SalesStatusFilter? _status;
     [ObservableProperty] private SalesChoice? _year;
     [ObservableProperty] private SalesChoice? _customer;
     [ObservableProperty] private SalesChoice? _series;
@@ -203,7 +257,8 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
     }
     public void Clear()
     {
-        generation++;loaded=false;search.Cancel();details.Cancel();company=null;options=null;Rows=[];Selected=null;SelectedDetail=null;DismissFinalizationNotice();
+        generation++;loaded=false;search.Cancel();details.Cancel();company=null;options=null;
+        StatusIndex=0;SetMatching(null);DismissFinalizationNotice();
         Notify();
     }
     public async Task OpenAsync()
@@ -221,6 +276,7 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
         EditCommand.NotifyCanExecuteChanged();FinalizeCommand.NotifyCanExecuteChanged();
         PrintPreviewCommand.NotifyCanExecuteChanged();
         DeleteDraftCommand.NotifyCanExecuteChanged();CancelInvoiceCommand.NotifyCanExecuteChanged();
+        PreviousPageCommand.NotifyCanExecuteChanged();NextPageCommand.NotifyCanExecuteChanged();
     }
     partial void OnBusyChanged(bool value)=>Notify();
     partial void OnSelectedChanged(SalesRow? value)
@@ -246,21 +302,63 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
     private void ResetFilters()
     {
         SearchText=NumberText=CustomerText="";
-        Status=Statuses[SalesInvoiceView.Rule("Filters.Status").Default switch {"Finalized"=>1,"Draft"=>2,"Cancelled"=>3,_=>0}];
         Category=Categories[SalesInvoiceView.Rule("Filters.Category").Default switch {"Local"=>1,"Interstate"=>2,_=>0}];
         Year=Customer=Series=All;
         From=To=null;
     }
     partial void OnSearchTextChanged(string? oldValue,string newValue)
     {if(MasterSearch.Query(oldValue)!=MasterSearch.Query(newValue)) Schedule(MasterSearch.Query(newValue).Length>0);}
-    partial void OnStatusChanged(SalesStatusFilter? value)=>Schedule(false);
+    partial void OnStatusIndexChanged(int value){page=0;ApplyPage();}
     partial void OnYearChanged(SalesChoice? value)=>Schedule(false);
     partial void OnCustomerChanged(SalesChoice? value)=>Schedule(false);
     partial void OnSeriesChanged(SalesChoice? value)=>Schedule(false);
     partial void OnFromChanged(DateTime? value)=>Schedule(false);
     partial void OnToChanged(DateTime? value)=>Schedule(false);
     private void Schedule(bool debounce)
-    {if(loaded) _=search.ScheduleAsync(debounce,()=>Busy,LoadList);}
+    {
+        if(!loaded) return;
+        SetMatching(null);
+        _=search.ScheduleAsync(debounce,()=>Busy,LoadList);
+    }
+    private void SetMatching(IReadOnlyList<SalesRow>? rows)
+    {
+        matching=rows;page=0;
+        Array.Clear(totals);
+        foreach(var row in rows??[])
+        {
+            var index=TabOf(row);
+            var total=totals[index];
+            totals[index]=(total.Count+1,total.Taxable+row.Taxable,total.Tax+row.Tax,total.Total+row.Total);
+        }
+        OnPropertyChanged(nameof(FinalizedTab));OnPropertyChanged(nameof(DraftTab));OnPropertyChanged(nameof(CanceledTab));
+        ApplyPage();
+    }
+    internal void Sort(string property,ListSortDirection direction)
+    {
+        sortColumn=TypeDescriptor.GetProperties(typeof(SalesRow)).Find(property,false);
+        sortDirection=direction;page=0;ApplyPage();
+    }
+    private bool CanPreviousPage()=>CanBrowse() && page>0;
+    private bool CanNextPage()=>CanBrowse() && (page+1)*PageSize<TabCount;
+    [RelayCommand(CanExecute=nameof(CanPreviousPage))]
+    private void PreviousPage(){page--;ApplyPage();}
+    [RelayCommand(CanExecute=nameof(CanNextPage))]
+    private void NextPage(){page++;ApplyPage();}
+    private void ApplyPage()
+    {
+        Selected=null;
+        IEnumerable<SalesRow> filtered=(matching??[]).Where(row=>TabOf(row)==StatusIndex);
+        if(sortColumn is { } column)
+        {
+            object? Key(SalesRow row)=>column.GetValue(row);
+            filtered=sortDirection==ListSortDirection.Ascending?filtered.OrderBy(Key):filtered.OrderByDescending(Key);
+        }
+        Rows=filtered.Skip(page*PageSize).Take(PageSize).ToArray();
+        OnPropertyChanged(nameof(PageSummary));
+        OnPropertyChanged(nameof(ShowEmpty));
+        OnPropertyChanged(nameof(StatusSummary));
+        Notify();
+    }
     private static Guid? Id(SalesChoice? choice)=>choice is not null && choice.Id!=Guid.Empty?choice.Id:null;
     private static DateOnly? Date(DateTime? input)=>input is DateTime date?DateOnly.FromDateTime(date):null;
 
@@ -286,11 +384,10 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
         var version=generation;
         bool Show(string id)=>SalesInvoiceView.VisibleRule("Filters."+id);
         SalesRequest Filter()=>new(SalesAction.List,company,Search:Show("Search")?MasterSearch.Query(SearchText):null,
-            Finalized:Show("Status")?Status?.Finalized:null,Cancelled:Show("Status")?Status?.Cancelled:null,
             Year:Show("Year")?Id(Year):null,Series:Show("Series")?Id(Series):null,
             From:Show("From")?Date(From):null,To:Show("To")?Date(To):null,Category:Show("Category")?Category?.Value:null,
             InvoiceNumberSearch:Show("Number")?MasterSearch.Query(NumberText):null,
-            CustomerSearch:Show("Customer")?MasterSearch.Query(CustomerText):null);
+            CustomerSearch:Show("Customer")?MasterSearch.Query(CustomerText):null,CompleteList:true);
         var filter=Filter();
         if(filter.From>filter.To){Message="Choose a date range with From on or before To.";return;}
         Busy=true;
@@ -299,7 +396,7 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
             var response=await Send(filter,ct);
             if(version!=generation || ct.IsCancellationRequested || filter!=Filter()) return;
             if(response.Outcome!=CompanyOutcome.Success && !Accept(response)) return;
-            var selected=Selected?.Id;Rows=response.Rows!;Selected=Rows.FirstOrDefault(x=>x.Id==selected);
+            SetMatching(response.Rows);
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested) { }
         finally {Busy=false;}
@@ -489,8 +586,12 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
         var dialog=new MeasureEditorDialog($"Cancel invoice {row.Number}",false){Height=640,Width=760};
         dialog.Text("Company and customer",$"{preview.Company} · {preview.Customer}",250,true);
         dialog.Text("Invoice and date",$"{preview.Invoice} · Cancellation {preview.Date:dd MMM yyyy}",140,true);
-        dialog.Text("Invoice total and original debit",$"₹{preview.InvoiceTotal:N2} · ₹{preview.OriginalDebit:N2} Dr",140,true);
-        dialog.Text("Known available advance after release",$"₹{preview.ResultingAdvance:N2}",140,true);
+        dialog.Text("Invoice total",$"₹{preview.InvoiceTotal:N2}",140,true);
+        dialog.Text("Ledger treatment",preview.OriginalDebit is decimal debit
+            ? $"Reverse the original debit of ₹{debit:N2}."
+            : "No original debit exists. No ledger entry will be posted.",140,true);
+        if(preview.ResultingAdvance is decimal advance)
+            dialog.Text("Known available advance after release",$"₹{advance:N2}",140,true);
         var release=new DataGrid {ItemsSource=preview.Releases,AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,Height=140};
         release.Columns.Add(new DataGridTextColumn {Header="Receipt",Binding=new System.Windows.Data.Binding("Receipt")});
         release.Columns.Add(new DataGridTextColumn {Header="Release (₹)",Binding=new System.Windows.Data.Binding("Amount"){StringFormat="N2"}});
@@ -503,7 +604,7 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
             var text=reason.Text.Trim();
             if(text.Length==0 || text.Any(char.IsControl))
                 return Task.FromResult<string?>("Enter a cancellation reason on a single line.");
-            if(MessageBox.Show(dialog,$"Cancel invoice {row.Number} and release ₹{preview.Releases.Sum(x=>x.Amount):N2}? Continue only if you have verified it was never registered or reported externally for GST. No refund will be issued.",
+            if(MessageBox.Show(dialog,$"Cancel invoice {row.Number} in GTS Billing? This does not update external GST records or issue a refund.",
                 "Confirm invoice cancellation",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)
                 return Task.FromResult<string?>("Cancellation has not been applied.");
             confirmedReason=text;
@@ -511,8 +612,7 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
         },"Cancel invoice");
         dialog.ShowDialog();
         if(confirmedReason is not null && company==current)
-            await ChangeInvoiceStatusAsync(new(SalesAction.CancelInvoice,current,row.Id,row.Version,Confirmation:preview.Confirmation,CancellationReason:confirmedReason,
-                ConfirmedNoExternalGstRegistration:true),
+            await ChangeInvoiceStatusAsync(new(SalesAction.CancelInvoice,current,row.Id,row.Version,Confirmation:preview.Confirmation,CancellationReason:confirmedReason),
                 $"Invoice {row.Number} cancelled.");
     }
 
@@ -564,9 +664,7 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
             { ShowFinalizationFailure(finalized);return; }
             Message=$"Sales Invoice {issued.Number} has been finalized successfully.";
             FinalizationNoticeKind=NoticeKind.Success;
-            Rows=Rows.Select(item=>item.Id==issued.Id?item with {Number=issued.Number,Finalized=true,
-                Taxable=issued.Taxable,Tax=issued.Tax,Total=issued.Total,Version=issued.Version}:item).ToArray();
-            Selected=Rows.FirstOrDefault(item=>item.Id==issued.Id);
+            SetMatching(null);
             _=ExpireSuccessAsync(Message);
     }
 
@@ -610,4 +708,3 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
     });
 }
 public sealed record SalesCategoryFilter(string Label,SalesIntent? Value);
-public sealed record SalesStatusFilter(string Label,bool? Finalized=null,bool? Cancelled=null);

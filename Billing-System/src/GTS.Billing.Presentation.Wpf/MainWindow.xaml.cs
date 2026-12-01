@@ -47,7 +47,11 @@ public partial class MainWindow : Window
         CustomerLedgerPanel.Configure(customerLedger,lifetime.Token);
         if(sales is not null) CustomerLedgerPanel.OpenOutstandingInvoice=sales.OpenLedgerInvoiceAsync;
         CustomerLedgerPanel.ReceiptCompanyCaption=()=>CurrentCompanyIndicator.Text;
-        CustomerLedgerPanel.SectionSelected+=QueueLeftNavigationRefresh;
+        CustomerLedgerPanel.SectionSelected+=()=>
+        {
+            RefreshLedgerMenu(viewModel);
+            QueueLeftNavigationRefresh();
+        };
         SettingsDisplay.Instance.Changed+=(_,_)=>ApplyNavigationPosition();
         viewModel.PropertyChanged+=(_,e)=>
         {
@@ -88,18 +92,22 @@ public partial class MainWindow : Window
         TaxPanel.DataContext=tax;
         NumberingPanel.DataContext=numbering;
         Guid? closingShortcutYear=null;
+        Action? CustomerLedgerPanelClosing=null;
         if(numbering is not null)
         {
             numbering.CompanyCaption=()=>CurrentCompanyIndicator.Text;
-            CustomerLedgerPanel.FinancialYearClosingShortcut.Click+=(_,_) =>
+            void OpenLedgerClosing()
             {
+                if(CustomerLedgerPanel.NavigationBusy) return;
                 var target=ShellViewModel.ModuleCatalog.FirstOrDefault(m=>m.Code=="financialyear");
-                if(target is not null && viewModel.CanNavigate(target))
+                if(target is not null && viewModel.CanNavigate(target) && CustomerLedgerPanel.OpenFinancialYearClosing is not null)
                 {
+                    if(!CustomerLedgerPanel.ConfirmLeavingForClosing()) return;
                     closingShortcutYear=(CustomerLedgerPanel.Year.SelectedItem as CustomerLedgerOption)?.Id;
                     viewModel.NavigateCommand.Execute(target);
                 }
-            };
+            }
+            CustomerLedgerPanelClosing=OpenLedgerClosing;
         }
         SalesPanel.DataContext=sales;
         if(envelope is not null) EnvelopePanel.Configure(envelope,settingsService,envelopePrinter,
@@ -324,15 +332,17 @@ public partial class MainWindow : Window
             unitBrand?.SetAccess(value);
             tax?.SetAccess(value);
             numbering?.SetAccess(value);
-            CustomerLedgerPanel.FinancialYearClosingShortcut.Visibility=numbering is not null &&
+            CustomerLedgerPanel.OpenFinancialYearClosing=numbering is not null &&
                 value.Allows("FinancialYear.View") && value.Allows("CustomerLedger.View") &&
-                value.Allows("CustomerLedger.ViewFinancials") ? Visibility.Visible : Visibility.Collapsed;
+                value.Allows("CustomerLedger.ViewFinancials") ? CustomerLedgerPanelClosing : null;
             sales?.SetAccess(value);
             envelope?.SetAccess(value);
             CustomerLedgerPanel.SetAccess(value);
+            CustomerLedgerPanel.RefreshWorkspaceNavigation();
             security?.SetAccess(value);
             settings?.SetAccess(value);
             viewModel.SetAccess(value);
+            RefreshLedgerMenu(viewModel);
         }
 
         static TaxMaster? TaxModule(string code)=>code switch
@@ -441,6 +451,7 @@ public partial class MainWindow : Window
         };
         ToggleNavigation.Visibility=dock==Dock.Right?Visibility.Visible:Visibility.Collapsed;
         LeftNavigation.Visibility=dock==Dock.Left?Visibility.Visible:Visibility.Collapsed;
+        CustomerLedgerPanel.ShowWorkspaceMenu(dock==Dock.Left && LeftNavigationScroll.Visibility!=Visibility.Visible);
         NavigationMenu.Visibility=dock==Dock.Left?Visibility.Collapsed:Visibility.Visible;
         ToggleNavigation.Content="Hide navigation";
         var panel=new FrameworkElementFactory(typeof(StackPanel));
@@ -453,6 +464,7 @@ public partial class MainWindow : Window
     {
         var expand=LeftNavigationScroll.Visibility!=Visibility.Visible;
         LeftNavigationScroll.Visibility=LeftNavigationCompany.Visibility=expand?Visibility.Visible:Visibility.Collapsed;
+        CustomerLedgerPanel.ShowWorkspaceMenu(!expand);
         NavigationHost.Width=expand?236:58;
     }
 
@@ -468,13 +480,40 @@ public partial class MainWindow : Window
         });
     }
 
+    private void RefreshLedgerMenu(ShellViewModel model)
+    {
+        CustomerLedgerMenuHeader.Items.Clear();
+        var module=model.TransactionMenu.FirstOrDefault(entry=>entry.Module.Code=="customer-ledger")?.Module;
+        if(module is not null && model.CanNavigate(module))
+        {
+            foreach(var destination in CustomerLedgerPanel.Destinations().Where(item=>item.Section.Visibility==Visibility.Visible))
+            {
+                var item=new MenuItem {Header=destination.Caption,IsCheckable=true,
+                    IsChecked=model.SelectedModule==module && CustomerLedgerPanel.SelectedSection==destination.Action};
+                item.Click+=(_,_) =>
+                {
+                    if(CustomerLedgerPanel.NavigationBusy) return;
+                    model.NavigateCommand.Execute(module);
+                    if(model.SelectedModule==module) CustomerLedgerPanel.SelectSection(destination.Action);
+                };
+                CustomerLedgerMenuHeader.Items.Add(item);
+            }
+            if(CustomerLedgerPanel.OpenFinancialYearClosing is not null)
+            {
+                var closing=new MenuItem {Header="Financial Year Closing"};
+                closing.Click+=(_,_)=>CustomerLedgerPanel.OpenFinancialYearClosing?.Invoke();
+                CustomerLedgerMenuHeader.Items.Add(closing);
+            }
+        }
+        CustomerLedgerMenuHeader.Visibility=CustomerLedgerMenuHeader.HasItems?Visibility.Visible:Visibility.Collapsed;
+    }
+
     private void RefreshLeftNavigation(ShellViewModel model)
     {
         var expanded=LeftNavigationItems.Children.OfType<Expander>()
             .Where(section=>section.IsExpanded).Select(section=>section.Tag).ToHashSet();
-        var ledgerExpanded=LeftNavigationItems.Children.OfType<Expander>()
-            .Select(section=>section.Content).OfType<StackPanel>().SelectMany(panel=>panel.Children.OfType<Expander>())
-            .Any(section=>Equals(section.Tag,"customer-ledger") && section.IsExpanded);
+        var ledgerExpanded=expanded.Contains("customer-ledger");
+        Expander? ledgerNavigation=null;
         LeftNavigationItems.Children.Clear();
 
         Button Page(string title,PlannedModule module,bool nested,bool? selection=null)
@@ -503,37 +542,53 @@ public partial class MainWindow : Window
             {
                 if(entry.Module.Code!="customer-ledger") {pages.Children.Add(Page(entry.Title,entry.Module,true));continue;}
                 var ledgerPages=new StackPanel();
-                void AddLedgerPage(string caption,CustomerLedgerAction action)
+                var useLedgerColors=!SystemParameters.HighContrast;
+                var navy=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(20,37,59));
+                var selectedBlue=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(41,76,121));
+                void AddLedgerPage(string caption,string icon,CustomerLedgerAction? action)
                 {
-                    var button=Page(caption,entry.Module,true,
-                        model.SelectedModule==entry.Module && CustomerLedgerPanel.SelectedSection==action);
+                    var selected=action is not null && model.SelectedModule==entry.Module && CustomerLedgerPanel.SelectedSection==action;
+                    var button=Page(caption,entry.Module,true,selected);
+                    BillingIcon.Set(button,caption,icon);
+                    if(useLedgerColors)
+                    {
+                        button.Background=selected?selectedBlue:navy;
+                        button.Foreground=System.Windows.Media.Brushes.White;
+                    }
+                    button.ToolTip=caption;
                     button.Command=null;
                     button.Click+=(_,_)=>
                     {
+                        if(CustomerLedgerPanel.NavigationBusy) return;
+                        if(action is null)
+                        {
+                            CustomerLedgerPanel.OpenFinancialYearClosing?.Invoke();
+                            return;
+                        }
                         model.NavigateCommand.Execute(entry.Module);
-                        if(model.SelectedModule==entry.Module) CustomerLedgerPanel.SelectSection(action);
+                        if(model.SelectedModule==entry.Module) CustomerLedgerPanel.SelectSection(action.Value);
                     };
                     ledgerPages.Children.Add(button);
+                    if(selected) button.Loaded+=(_,_)=>button.BringIntoView();
                 }
-                if(model.CanAccessLedgerSection("ViewFinancials")) AddLedgerPage("Dashboard",CustomerLedgerAction.Dashboard);
-                if(model.CanAccessLedgerSection("ManageOpeningBalance")) AddLedgerPage("Opening balances",CustomerLedgerAction.PostOpening);
-                if(model.CanAccessLedgerSection("ViewFinancials")) AddLedgerPage("Statement",CustomerLedgerAction.Statement);
-                if(model.CanAccessLedgerSection("ViewOpeningHistory") || model.CanAccessLedgerSection("ViewPostingHistory"))
-                    AddLedgerPage("Posting history",CustomerLedgerAction.History);
-                if(model.CanAccessReceiptDrafts) AddLedgerPage("Customer receipts",CustomerLedgerAction.ReceiptDrafts);
-                if(model.CanAccessCheques) AddLedgerPage("Cheque management",CustomerLedgerAction.Cheques);
-                if(model.CanAccessAllocations) AddLedgerPage("Payment allocation",CustomerLedgerAction.AllocationOptions);
-                if(model.CanAccessReceiptHistory) AddLedgerPage("Receipt history",CustomerLedgerAction.ReceiptHistory);
-                if(model.CanAccessRefunds) AddLedgerPage("Advance refunds",CustomerLedgerAction.RefundDrafts);
-                if(model.CanAccessAdjustments) AddLedgerPage("Debit/Credit adjustments",CustomerLedgerAction.Adjustments);
-                if(model.CanAccessRefunds || model.CanAccessAdjustmentApprovals || model.CanAccessAdjustmentReversalApprovals)
-                    AddLedgerPage("Pending approvals",CustomerLedgerAction.RefundRequests);
-                if(model.CanAccessFinancialHistory) AddLedgerPage("Refund & Adjustment History",CustomerLedgerAction.FinancialHistory);
-                if(model.CanAccessLedgerSection("ViewFinancials")) AddLedgerPage("Outstanding and Ageing",CustomerLedgerAction.Outstanding);
-                pages.Children.Add(new Expander {Tag="customer-ledger",Header=entry.Title,Content=ledgerPages,
-                    Margin=new Thickness(8,3,0,3),HorizontalContentAlignment=HorizontalAlignment.Stretch,
-                    IsExpanded=ledgerExpanded || model.SelectedModule==entry.Module});
+                foreach(var destination in CustomerLedgerPanel.Destinations().Where(item=>item.Section.Visibility==Visibility.Visible))
+                    AddLedgerPage(destination.Caption,destination.Icon,destination.Action);
+                if(CustomerLedgerPanel.OpenFinancialYearClosing is not null)
+                    AddLedgerPage("Financial Year Closing","\uE787",null);
+                if(ledgerPages.Children.Count==0) continue;
+                var ledgerHeader=new StackPanel {Orientation=Orientation.Horizontal};
+                ledgerHeader.Children.Add(new TextBlock {Text="\uE8F1",FontFamily=new System.Windows.Media.FontFamily("Segoe MDL2 Assets"),Margin=new Thickness(0,0,8,0)});
+                ledgerHeader.Children.Add(new TextBlock {Text=entry.Title,FontWeight=FontWeights.SemiBold});
+                ledgerNavigation=new Expander {Tag="customer-ledger",Header=ledgerHeader,Content=ledgerPages,
+                    Margin=new Thickness(0,3,0,3),HorizontalContentAlignment=HorizontalAlignment.Stretch,
+                    IsExpanded=ledgerExpanded || model.SelectedModule==entry.Module};
+                if(useLedgerColors)
+                {
+                    ledgerNavigation.Background=navy;
+                    ledgerNavigation.Foreground=System.Windows.Media.Brushes.White;
+                }
             }
+            if(pages.Children.Count==0) return;
             LeftNavigationItems.Children.Add(new Expander
             {
                 Tag=key,Header=title,Content=pages,HorizontalContentAlignment=HorizontalAlignment.Stretch,
@@ -545,6 +600,7 @@ public partial class MainWindow : Window
         LeftNavigationItems.Children.Add(Page(model.Dashboard.Caption,model.Dashboard,false));
         Section("master",model.MasterCaption,model.MasterMenu);
         Section("transactions",model.TransactionCaption,model.TransactionMenu);
+        if(ledgerNavigation is not null) LeftNavigationItems.Children.Add(ledgerNavigation);
         if (model.CanSeeReports) LeftNavigationItems.Children.Add(Page(model.ReportsCaption,model.Reports,false));
         Section("printing",model.PrintingCaption,model.PrintingMenu);
         Section("administration",model.AdministrationCaption,model.AdministrationMenu);

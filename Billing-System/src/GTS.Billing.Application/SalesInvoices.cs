@@ -100,9 +100,9 @@ public sealed record SalesRequest(SalesAction Action,Guid? Company=null,Guid? Id
     string? Confirmation=null,FinalizeDocumentNumberRequest? ExpectedNumbering=null,string? PrintTemplateCode=null,
     IReadOnlyList<SalesProductCompletion>? ProductCompletions=null,Guid? CreateDraftId=null,
     SalesIntent? Category=null,string? InvoiceNumberSearch=null,string? CustomerSearch=null,
-    bool? Cancelled=null,string? CancellationReason=null,bool ConfirmedNoExternalGstRegistration=false);
+    bool? Cancelled=null,string? CancellationReason=null,bool CompleteList=false);
 public sealed record SalesCancellationPreview(string Company,string Customer,string Invoice,decimal InvoiceTotal,
-    decimal OriginalDebit,DateOnly Date,IReadOnlyList<AllocationLine> Releases,decimal ResultingAdvance,string Confirmation);
+    decimal? OriginalDebit,DateOnly Date,IReadOnlyList<AllocationLine> Releases,decimal? ResultingAdvance,string Confirmation);
 public sealed record SalesResult(CompanyOutcome Outcome,Guid? Company=null,string? Message=null,IReadOnlyList<SalesRow>? Rows=null,
     SalesRow? Row=null,SalesDraft? Draft=null,SalesOptions? Options=null,SalesInvoiceSnapshot? Snapshot=null,string? Confirmation=null,
     FinalizedDocumentNumber? Allocation=null,IReadOnlyList<string>? Audit=null,InvoicePrintModel? PrintModel=null,

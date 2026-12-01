@@ -84,6 +84,8 @@
     <MenuItem x:Name="TransactionMenuHeader" Header="{Binding TransactionCaption}" Tag="&#xE8AB;" Style="{StaticResource ShellMenuHeader}" ItemsSource="{Binding TransactionMenu}"
      Visibility="{Binding HasTransactions,Converter={StaticResource Visible}}"
      ItemContainerStyle="{StaticResource ShellSubmenuItem}" MouseEnter="OpenNavigationSubmenu"/>
+    <MenuItem x:Name="CustomerLedgerMenuHeader" Header="Customer Ledger" Tag="&#xE8F1;" Style="{StaticResource ShellMenuHeader}"
+              Visibility="Collapsed" MouseEnter="OpenNavigationSubmenu"/>
     <MenuItem Header="{Binding ReportsCaption}" Tag="&#xE9D9;" Style="{StaticResource ShellMenuHeader}"
      Visibility="{Binding CanSeeReports,Converter={StaticResource Visible}}"
      Command="{Binding NavigateCommand}" CommandParameter="{Binding Reports}"/>

@@ -3,8 +3,21 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:local="clr-namespace:GTS.Billing.Presentation.Wpf">
  <UserControl.Resources>
+  <Style TargetType="DataGrid">
+   <Setter Property="MinRowHeight" Value="25"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource Palette.GridLine}"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="Background" Value="{DynamicResource Palette.Surface}"/>
+   <Setter Property="AlternatingRowBackground" Value="{DynamicResource Palette.Alternate}"/>
+   <Setter Property="AlternationCount" Value="2"/>
+   <Setter Property="EnableRowVirtualization" Value="True"/>
+   <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto"/>
+   <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
+  </Style>
   <Style x:Key="LedgerSummaryCard" TargetType="Border">
-   <Setter Property="Background" Value="{DynamicResource Palette.InvoiceHeading}"/>
+   <Setter Property="Background" Value="{DynamicResource Palette.Surface}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource Palette.GridLine}"/>
+   <Setter Property="BorderThickness" Value="1"/>
    <Setter Property="CornerRadius" Value="5"/>
    <Setter Property="Padding" Value="10"/>
    <Setter Property="Margin" Value="0,0,6,0"/>
@@ -18,8 +31,17 @@
  </UserControl.Resources>
  <DockPanel Margin="16">
   <StackPanel DockPanel.Dock="Top">
-   <Border Background="{DynamicResource Palette.InvoiceAccent}" Padding="12,8" CornerRadius="5">
-    <TextBlock Text="Customer Ledger" Foreground="White" FontSize="23" FontWeight="SemiBold"/>
+   <Border Background="{DynamicResource Palette.InvoiceHeading}" Padding="12,8" CornerRadius="6">
+    <DockPanel>
+     <Menu x:Name="WorkspaceMenu" DockPanel.Dock="Right" Background="Transparent">
+      <MenuItem x:Name="WorkspaceDestinations" Header="Customer Ledger screens" AutomationProperties.Name="Customer Ledger screens"/>
+     </Menu>
+     <StackPanel>
+      <TextBlock x:Name="WorkspaceBreadcrumb" Text="Customer Ledger" FontSize="12"/>
+      <TextBlock x:Name="WorkspaceTitle" FontSize="22" FontWeight="SemiBold"/>
+      <TextBlock x:Name="WorkspaceScope" TextWrapping="Wrap"/>
+     </StackPanel>
+    </DockPanel>
    </Border>
    <WrapPanel Margin="0,10">
     <StackPanel Margin="0,0,12,0">
@@ -32,12 +54,16 @@
       DisplayMemberPath="Label" SelectionChanged="CustomerChanged"/>
     </StackPanel>
     <Button Content="Clear customer" Click="ClearCustomerClicked" VerticalAlignment="Bottom" Margin="8,0,0,0" Padding="8,4"/>
-    <Button x:Name="FinancialYearClosingShortcut" Content="Financial year closing" Visibility="Collapsed"
-     VerticalAlignment="Bottom" Margin="8,0,0,0" Padding="8,4"/>
    </WrapPanel>
    <local:NoticeBanner x:Name="Notice"/>
   </StackPanel>
   <TabControl x:Name="Sections" SelectionChanged="SectionChanged">
+   <TabControl.Template>
+    <ControlTemplate TargetType="TabControl">
+     <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent"
+                       KeyboardNavigation.TabNavigation="Local"/>
+    </ControlTemplate>
+   </TabControl.Template>
    <TabItem x:Name="DashboardTab" Header="Dashboard" Visibility="Collapsed"/>
    <TabItem x:Name="RefundTab" Header="Advance refunds" Visibility="Collapsed">
     <ScrollViewer VerticalScrollBarVisibility="Auto">

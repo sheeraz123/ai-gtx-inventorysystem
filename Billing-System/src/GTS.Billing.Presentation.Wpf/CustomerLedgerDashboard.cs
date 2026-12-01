@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using GTS.Billing.Application;
 using Report = GTS.Billing.Printing.OutstandingAgeingReportRenderer;
@@ -38,10 +39,8 @@ public partial class CustomerLedgerView
         refresh.Click += async (_, _) => await RefreshDashboardAsync();
         DockPanel.SetDock(refresh, Dock.Right);
         title.Children.Add(refresh);
-        title.Children.Add(new TextBlock { Text = "Customer Ledger Dashboard", FontSize = 18,
-            FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         dashboardScope = DashboardText("");
-        header.Children.Add(dashboardScope);
+        title.Children.Add(dashboardScope);
         dashboardNotice = new NoticeBanner();
         header.Children.Add(dashboardNotice);
         dashboardWarning = DashboardText("");
@@ -60,7 +59,8 @@ public partial class CustomerLedgerView
         header.SizeChanged += (_, _) => LimitSummary();
         void LimitSummary() => scroll.MaxHeight = Math.Max(0, (layout.ActualHeight - header.ActualHeight) * 0.52);
 
-        var cards = new WrapPanel();
+        var cards = new UniformGrid { Columns = 2 };
+        scroll.SizeChanged+=(_,_)=>cards.Columns=scroll.ActualWidth>=1020?6:scroll.ActualWidth>=670?3:2;
         summary.Children.Add(cards);
         foreach (var label in new[] { "Invoice receivables", "Overdue receivables", "Today's gross recognized receipts",
             "Pending incoming cheques", "Unallocated receipt advance", "Net customer ledger position" })
@@ -73,8 +73,8 @@ public partial class CustomerLedgerView
             content.Children.Add(amount);
             content.Children.Add(detail);
             dashboardCards.Add((amount, detail));
-            cards.Children.Add(new Border { Style = (Style)FindResource("LedgerSummaryCard"), Width = 212,
-                Padding = new Thickness(7, 4, 7, 4), Margin = new Thickness(0, 0, 5, 3), Child = content });
+            cards.Children.Add(new Border { Style = (Style)FindResource("LedgerSummaryCard"),
+                Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 0, 6, 6), Child = content });
         }
         var navigation = new WrapPanel { Margin = new Thickness(0, 3, 0, 2) };
         summary.Children.Add(navigation);
@@ -307,7 +307,7 @@ public partial class CustomerLedgerView
 
     private void NavigateFromDashboard(CustomerLedgerAction action, TabItem target)
     {
-        if (!open || Sections.SelectedItem != DashboardTab || !MayViewDashboard || target.Visibility != Visibility.Visible) return;
+        if (!open || busy || Sections.SelectedItem != DashboardTab || !MayViewDashboard || target.Visibility != Visibility.Visible) return;
         if (dashboardData?.Context.EffectiveCutoff is DateOnly cutoff)
         {
             var date = cutoff.ToDateTime(TimeOnly.MinValue);
