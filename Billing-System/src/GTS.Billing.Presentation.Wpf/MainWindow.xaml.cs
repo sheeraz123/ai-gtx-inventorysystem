@@ -39,12 +39,27 @@ public partial class MainWindow : Window
         SettingsViewModel? settings=null,ApplicationSettingsService? settingsService=null,UnitBrandViewModel? unitBrand=null,
         TaxViewModel? tax=null,NumberingViewModel? numbering=null,SalesInvoiceViewModel? sales=null,
         ProductVariantService? variants=null,EnvelopePrintingViewModel? envelope=null,
-        GTS.Billing.Printing.EnvelopePrintService? envelopePrinter=null,CustomerLedgerService? customerLedger=null)
+        GTS.Billing.Printing.EnvelopePrintService? envelopePrinter=null,CustomerLedgerService? customerLedger=null,
+        CustomerImportWorkspaceService? importWorkspace=null,CustomerImportPreviewService? importPreview=null,
+        CustomerImportExecutionService? importExecution=null,CustomerImportHistoryService? importHistory=null,
+        IImportSourceReader? importReader=null)
     {
         SettingsDisplay.Instance.Apply(ResolvedSettings.Empty);
         InitializeComponent();
         DataContext = viewModel;
         CustomerLedgerPanel.Configure(customerLedger,lifetime.Token);
+        if(importWorkspace is not null && importPreview is not null && importExecution is not null &&
+            importHistory is not null && importReader is not null)
+            CustomerImportPanel.Configure(importWorkspace,importPreview,importExecution,importHistory,importReader,lifetime.Token);
+        Guid? requestedImportBatch=null;
+        CustomerImportPanel.Navigate=(code,batch)=>
+        {
+            var target=viewModel.Modules.Single(m=>m.Code==code);
+            if(!viewModel.CanNavigate(target)) return;
+            requestedImportBatch=batch;
+            viewModel.NavigateCommand.Execute(target);
+            requestedImportBatch=null;
+        };
         if(sales is not null) CustomerLedgerPanel.OpenOutstandingInvoice=sales.OpenLedgerInvoiceAsync;
         CustomerLedgerPanel.ReceiptCompanyCaption=()=>CurrentCompanyIndicator.Text;
         CustomerLedgerPanel.SectionSelected+=()=>
@@ -57,7 +72,8 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName is nameof(ShellViewModel.SelectedModule) or nameof(ShellViewModel.MasterMenu)
                 or nameof(ShellViewModel.TransactionMenu) or nameof(ShellViewModel.PrintingMenu)
-                or nameof(ShellViewModel.AdministrationMenu) or nameof(ShellViewModel.CanSeeReports))
+                or nameof(ShellViewModel.AdministrationMenu) or nameof(ShellViewModel.CanSeeReports)
+                or nameof(ShellViewModel.ImportMenu))
                 QueueLeftNavigationRefresh();
         };
         ApplyNavigationPosition();
@@ -149,6 +165,7 @@ public partial class MainWindow : Window
         if (security is not null) security.SessionExpired+=async ()=>await authentication.CheckSessionAsync(lifetime.Token);
         viewModel.NavigationGuard = target =>
             (securityService is null || viewModel.CanNavigate(target)) &&
+            (viewModel.SelectedModule.Code.StartsWith("customer-import",StringComparison.Ordinal)==false || CustomerImportPanel.CanLeave()) &&
             (viewModel.SelectedModule.Code != "company" || target.Code == "company" || CompanyPanel.ConfirmDiscard()) &&
             (viewModel.SelectedModule.Code != "customer" || target.Code == "customer" || CustomerPanel.ConfirmDiscard()) &&
             (viewModel.SelectedModule.Code is not ("category" or "product") || CatalogPanel.ConfirmDiscard()) &&
@@ -171,6 +188,11 @@ public partial class MainWindow : Window
             var isLedger=viewModel.SelectedModule.Code=="customer-ledger";
             var isSecurity=viewModel.SelectedModule.Code=="users";
             var isSettings=viewModel.SelectedModule.Code=="settings";
+            var importCode=viewModel.SelectedModule.Code;
+            var isImport=importCode.StartsWith("customer-import",StringComparison.Ordinal);
+            var importBatch=requestedImportBatch;
+            requestedImportBatch=null;
+            CustomerImportPanel.Visibility=isImport?Visibility.Visible:Visibility.Collapsed;
             CatalogPanel.Visibility = isCatalog ? Visibility.Visible : Visibility.Collapsed;
             UnitBrandPanel.Visibility = isUnitBrand ? Visibility.Visible : Visibility.Collapsed;
             TaxPanel.Visibility=isTax?Visibility.Visible:Visibility.Collapsed;
@@ -182,7 +204,7 @@ public partial class MainWindow : Window
             CustomerLedgerPanel.SetOpen(isLedger);
             SecurityPanel.Visibility=isSecurity?Visibility.Visible:Visibility.Collapsed;
             SettingsPanel.Visibility=isSettings?Visibility.Visible:Visibility.Collapsed;
-            PlannedPanel.Visibility = isCompany || isCustomer || isCatalog || isSecurity || isSettings || isUnitBrand || isTax || isNumbering || isSales || isEnvelope || isLedger ? Visibility.Collapsed : Visibility.Visible;
+            PlannedPanel.Visibility = isCompany || isCustomer || isCatalog || isSecurity || isSettings || isUnitBrand || isTax || isNumbering || isSales || isEnvelope || isLedger || isImport ? Visibility.Collapsed : Visibility.Visible;
             if(isSales && authentication.Page==AuthenticationPage.Shell && sales is not null) await sales.OpenAsync();
             else sales?.Clear();
             if(isNumbering && authentication.Page==AuthenticationPage.Shell) await OpenNumberingAsync();
@@ -203,6 +225,12 @@ public partial class MainWindow : Window
                 await companies.RefreshAsync();
             if (isCustomer && authentication.Page == AuthenticationPage.Shell && customers is not null && !customers.EditorOpen)
                 await customers.RefreshAsync();
+            if(isImport && authentication.Page==AuthenticationPage.Shell)
+            {
+                await CustomerImportPanel.OpenAsync(importCode);
+                if(importBatch is Guid batch && viewModel.SelectedModule.Code==importCode)
+                    await CustomerImportPanel.OpenHistoryBatchAsync(batch);
+            }
         };
         if (companies is not null)
         {
@@ -295,6 +323,7 @@ public partial class MainWindow : Window
             if (authentication.Lifetime.IsStopped) return;
             e.Cancel = true;
             if (closingRequested) return;
+            if(!CustomerImportPanel.CanEndSession()) return;
             if (companies?.HasUnsavedChanges == true && !companies.Busy && companies.PresentationEditor?.Busy!=true && !CompanyPanel.ConfirmDiscard()) return;
             if (customers?.Dirty == true && !customers.Busy && !CustomerPanel.ConfirmDiscard()) return;
             if (catalog?.Dirty == true && !catalog.Busy && !CatalogPanel.ConfirmDiscard()) return;
@@ -342,6 +371,7 @@ public partial class MainWindow : Window
             security?.SetAccess(value);
             settings?.SetAccess(value);
             viewModel.SetAccess(value);
+            CustomerImportPanel.SetAccess(value);
             RefreshLedgerMenu(viewModel);
         }
 
@@ -540,7 +570,22 @@ public partial class MainWindow : Window
             var pages=new StackPanel();
             foreach (var entry in entries)
             {
-                if(entry.Module.Code!="customer-ledger") {pages.Children.Add(Page(entry.Title,entry.Module,true));continue;}
+                if(entry.Module.Code!="customer-ledger")
+                {
+                    var button=Page(entry.Title,entry.Module,true);
+                    if(key=="customer-import-center")
+                    {
+                        var selected=model.SelectedModule==entry.Module;
+                        BillingIcon.Set(button,selected?$"●  {entry.Title}":entry.Title,entry.Icon);
+                        if(!SystemParameters.HighContrast)
+                        {
+                            button.SetResourceReference(BackgroundProperty,selected?"Palette.InvoiceAccent":"Palette.ShellHeader");
+                            button.Foreground=System.Windows.Media.Brushes.White;
+                        }
+                    }
+                    pages.Children.Add(button);
+                    continue;
+                }
                 var ledgerPages=new StackPanel();
                 var useLedgerColors=!SystemParameters.HighContrast;
                 var navy=new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(20,37,59));
@@ -589,12 +634,18 @@ public partial class MainWindow : Window
                 }
             }
             if(pages.Children.Count==0) return;
-            LeftNavigationItems.Children.Add(new Expander
+            var section=new Expander
             {
                 Tag=key,Header=title,Content=pages,HorizontalContentAlignment=HorizontalAlignment.Stretch,
                 IsExpanded=expanded.Contains(key) || entries.Any(entry=>entry.Module==model.SelectedModule),
                 Margin=new Thickness(0,3,0,3)
-            });
+            };
+            if(key=="customer-import-center" && !SystemParameters.HighContrast)
+            {
+                section.SetResourceReference(BackgroundProperty,"Palette.ShellHeader");
+                section.Foreground=System.Windows.Media.Brushes.White;
+            }
+            LeftNavigationItems.Children.Add(section);
         }
 
         LeftNavigationItems.Children.Add(Page(model.Dashboard.Caption,model.Dashboard,false));
@@ -603,6 +654,7 @@ public partial class MainWindow : Window
         if(ledgerNavigation is not null) LeftNavigationItems.Children.Add(ledgerNavigation);
         if (model.CanSeeReports) LeftNavigationItems.Children.Add(Page(model.ReportsCaption,model.Reports,false));
         Section("printing",model.PrintingCaption,model.PrintingMenu);
+        Section("customer-import-center","Data Import & Migration",model.ImportMenu);
         Section("administration",model.AdministrationCaption,model.AdministrationMenu);
     }
 
@@ -616,6 +668,7 @@ public partial class MainWindow : Window
 
     private async void RegenerateClicked(object sender, RoutedEventArgs e)
     {
+        if(!CustomerImportPanel.CanEndSession()) return;
         if (!CompanyPanel.ConfirmDiscard()) return;
         if (!CustomerPanel.ConfirmDiscard()) return;
         if (!CatalogPanel.ConfirmDiscard()) return;
@@ -625,12 +678,14 @@ public partial class MainWindow : Window
     }
     private void ChangePasswordClicked(object sender,RoutedEventArgs e)
     {
+        if(!CustomerImportPanel.CanEndSession()) return;
         if(CompanyPanel.ConfirmDiscard() && CustomerPanel.ConfirmDiscard() && CatalogPanel.ConfirmDiscard() && SecurityPanel.CanLeave() &&
             (SettingsPanel.DataContext is not SettingsViewModel { IsOpen:true } settings || settings.CanLeave()))
             authentication.BeginPasswordChange();
     }
     private async void LogoutClicked(object sender, RoutedEventArgs e)
     {
+        if(!CustomerImportPanel.CanEndSession()) return;
         if (CompanyPanel.DataContext is CompanyViewModel { HasUnsavedChanges: true, Busy: false } company &&
             company.PresentationEditor?.Busy!=true && !CompanyPanel.ConfirmDiscard()) return;
         if (CustomerPanel.DataContext is CustomerViewModel { Dirty: true, Busy: false } && !CustomerPanel.ConfirmDiscard()) return;

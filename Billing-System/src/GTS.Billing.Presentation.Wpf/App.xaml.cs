@@ -91,12 +91,13 @@ public partial class App : System.Windows.Application
                 phase3Recovery = folder;
                 receiptUpgrade = new(restorePath, recoverId, RefundAdjustments:true);
             }
-            if (args is ["--upgrade-customer-receipts" or "--upgrade-customer-refund-adjustments" or "--upgrade-outgoing-refund-identity" or "--upgrade-financial-year-closing", "--expected-database", var databasePath, "--installation-id", var installationId] &&
+            if (args is ["--upgrade-customer-receipts" or "--upgrade-customer-refund-adjustments" or "--upgrade-outgoing-refund-identity" or "--upgrade-financial-year-closing" or "--upgrade-customer-import", "--expected-database", var databasePath, "--installation-id", var installationId] &&
                 Path.IsPathFullyQualified(databasePath) && Guid.TryParseExact(installationId, "D", out var id) && id != Guid.Empty)
             {
                 receiptUpgrade = new(databasePath, id, RefundAdjustments: args[0] == "--upgrade-customer-refund-adjustments",
                     OutgoingRefundIdentity: args[0] == "--upgrade-outgoing-refund-identity",
-                    FinancialYearClosing: args[0] == "--upgrade-financial-year-closing");
+                    FinancialYearClosing: args[0] == "--upgrade-financial-year-closing",
+                    CustomerImport: args[0] == "--upgrade-customer-import");
             }
             for (var i = 0; receiptUpgrade is null && recovery is null && i < args.Length; i++)
             {
@@ -146,7 +147,13 @@ public partial class App : System.Windows.Application
                     pending = await maintenance.GetReviewedPendingAsync(token, receiptUpgrade), token));
                 SafeDiagnostics.Record("database-upgrade-required", "Information");
                 var targetDetails = $"{receiptUpgrade.DatabasePath}\nInstallation ID: {receiptUpgrade.InstallationId:D}\n\n";
-                var approved = receiptUpgrade.FinancialYearClosing
+                const string customerImportTitle = "GTS Customer Import Upgrade";
+                var approved = receiptUpgrade.CustomerImport
+                    ? MessageBox.Show(targetDetails + "Current baseline: 32 migrations. Expected final count: 33.\n" +
+                        string.Join("\n",pending) + "\n\nThis schema-only upgrade requires a verified database and installation-marker backup. " +
+                        "All existing records must be preserved. A failure can require separately authorized recovery. Proceed?",
+                        customerImportTitle,MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes
+                    : receiptUpgrade.FinancialYearClosing
                     ? MessageBox.Show(targetDetails + "Current baseline: 31 migrations. Expected final count: 32.\n" +
                         string.Join("\n", pending) + "\n\nThis schema-only upgrade requires a verified database and installation-marker backup. " +
                         "Existing records must be preserved. A failure can require separately authorized recovery. Proceed?",
@@ -171,9 +178,10 @@ public partial class App : System.Windows.Application
                     await lifetime.RunAsync(async token =>
                         completed = await Task.Run(() => maintenance.ApplyReviewedAsync(pending, token, receiptUpgrade), token));
                     SafeDiagnostics.Record("database-upgrade-completed", "Information");
-                    if ((receiptUpgrade.RefundAdjustments || receiptUpgrade.OutgoingRefundIdentity || receiptUpgrade.FinancialYearClosing) &&
+                    if ((receiptUpgrade.RefundAdjustments || receiptUpgrade.OutgoingRefundIdentity || receiptUpgrade.FinancialYearClosing || receiptUpgrade.CustomerImport) &&
                         completed is not null && !lifetime.IsStopping)
                         MessageBox.Show($"Upgrade verified.\nBackup: {completed.BackupPath}\nReceipt: {completed.EvidencePath}",
+                            receiptUpgrade.CustomerImport ? customerImportTitle :
                             receiptUpgrade.FinancialYearClosing ? "GTS Financial Year Closing Upgrade" : "GTS Customer Ledger Phase 3 Upgrade",
                             MessageBoxButton.OK, MessageBoxImage.Information);
                 }
@@ -253,6 +261,15 @@ public partial class App : System.Windows.Application
             const string status = "Existing plaintext DEVELOPMENT database verified. Synthetic data only.";
             builder.Services.AddSingleton(new ShellViewModel(status));
             builder.Services.AddSingleton<MainWindow>();
+            builder.Services.AddSingleton<IImportSourceReader,ImportSourceReader>();
+            builder.Services.AddSingleton<IImportDestinationReader,CustomerImportDestinationReader>();
+            builder.Services.AddSingleton<ICustomerImportExecutor,CustomerImportExecutor>();
+            builder.Services.AddSingleton<ICustomerImportHistoryReader,CustomerImportHistoryReader>();
+            builder.Services.AddSingleton<ICustomerImportWorkspaceReader,CustomerImportWorkspaceReader>();
+            builder.Services.AddSingleton<CustomerImportWorkspaceService>();
+            builder.Services.AddSingleton<CustomerImportPreviewService>();
+            builder.Services.AddSingleton<CustomerImportExecutionService>();
+            builder.Services.AddSingleton<CustomerImportHistoryService>();
             host = builder.Build();
             await lifetime.RunAsync(token => host.StartAsync(token));
             if (initialize || configured)

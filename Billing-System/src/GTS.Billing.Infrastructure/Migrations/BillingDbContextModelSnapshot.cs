@@ -4744,6 +4744,7 @@ namespace GTS.Billing.Infrastructure.Migrations
             });
             modelBuilder.Entity("GTS.Billing.Domain.CustomerLedgerEntry").ToTable("CustomerLedgerEntries",t=>t.HasTrigger("AdjustmentLedger_Validate"));
             FinancialYearClosingSchema.ConfigureV1(modelBuilder, runtime:false);
+            CustomerImportSchema.ConfigureV1(modelBuilder, runtime:false);
 #pragma warning restore 612, 618
         }
     }

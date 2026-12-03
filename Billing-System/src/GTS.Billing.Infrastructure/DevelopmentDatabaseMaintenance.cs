@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using GTS.Billing.Application;
+using GTS.Billing.Domain;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -8,7 +9,7 @@ namespace GTS.Billing.Infrastructure;
 
 public sealed record DevelopmentUpgradeReceipt(string BackupPath,string EvidencePath,IReadOnlyList<string> AppliedMigrations);
 public sealed record DevelopmentUpgradeTarget(string DatabasePath,Guid InstallationId,bool RefundAdjustments=false,
-    bool OutgoingRefundIdentity=false,bool FinancialYearClosing=false);
+    bool OutgoingRefundIdentity=false,bool FinancialYearClosing=false,bool CustomerImport=false);
 
 // Caller must retain the shipped global ownership for this entire operation.
 // Only reviewed plaintext DEVELOPMENT schema changes are supported, after explicit operator consent.
@@ -84,9 +85,11 @@ public sealed partial class DevelopmentDatabaseMaintenance(DevelopmentDatabase d
 
     public async Task<IReadOnlyList<string>> GetReviewedPendingAsync(CancellationToken ct=default,DevelopmentUpgradeTarget? target=null)
     {
-        if(target is ({RefundAdjustments:true} or {OutgoingRefundIdentity:true} or {FinancialYearClosing:true}) &&
+        if(target is ({RefundAdjustments:true} or {OutgoingRefundIdentity:true} or {FinancialYearClosing:true} or {CustomerImport:true}) &&
             (target.InstallationId!=new Guid("76377c3a-9fd7-476a-ab20-1e5af109f89b") ||
-             !string.Equals(target.DatabasePath,@"D:\Projects\ai-gtx-inventorysystem\Billing-System\GTSBilling.Development.db",StringComparison.OrdinalIgnoreCase)))
+             !Path.IsPathFullyQualified(target.DatabasePath) ||
+             !string.Equals(target.CustomerImport?Path.GetFullPath(target.DatabasePath):target.DatabasePath,
+                @"D:\Projects\ai-gtx-inventorysystem\Billing-System\GTSBilling.Development.db",StringComparison.OrdinalIgnoreCase)))
             throw new DatabaseStartupException(DatabaseStartupProblem.IdentityMismatch);
         if(target is not null &&
             (!Path.IsPathFullyQualified(target.DatabasePath) ||
@@ -98,6 +101,24 @@ public sealed partial class DevelopmentDatabaseMaintenance(DevelopmentDatabase d
         var expected=db.Database.GetMigrations().ToArray();
         var applied=(await db.Database.GetAppliedMigrationsAsync(ct)).ToArray();
         var mismatch=DatabaseStartupException.CompareHistory(expected,applied);
+        if(target is {CustomerImport:true})
+        {
+            var baseline=Phase3Baseline.Concat(Phase3Chain).Append(OutgoingRefundIdentityMigration)
+                .Append(FinancialYearClosingMigration).ToArray();
+            if(target is ({RefundAdjustments:true} or {OutgoingRefundIdentity:true} or {FinancialYearClosing:true}) ||
+                baseline.Length!=32 || !applied.SequenceEqual(baseline,StringComparer.Ordinal) ||
+                !expected.SequenceEqual(baseline.Append(CustomerImportSchema.MigrationId),StringComparer.Ordinal) ||
+                mismatch?.Problem!=DatabaseStartupProblem.UpgradeRequired ||
+                !mismatch.PendingMigrations.SequenceEqual([CustomerImportSchema.MigrationId],StringComparer.Ordinal))
+                throw new DatabaseStartupException(DatabaseStartupProblem.UnrecognizedHistory);
+            await VerifyCustomerImportSecurityAsync(db,target.InstallationId,ct);
+            var connection=(SqliteConnection)db.Database.GetDbConnection();
+            await DatabasePreservation.VerifyIntegrityAsync(connection,ct);
+            if((await ReadUpgradeSchemaAsync(connection,ct)).Any(x=>IsCustomerImportObject(x.Name)) ||
+                await db.Set<Module>().AnyAsync(m=>m.Code==CustomerImportSchema.PermissionModule,ct))
+                throw new DatabaseStartupException(DatabaseStartupProblem.UnrecognizedHistory);
+            return [CustomerImportSchema.MigrationId];
+        }
         if(target is {FinancialYearClosing:true})
         {
             var baseline=Phase3Baseline.Concat(Phase3Chain).Append(OutgoingRefundIdentityMigration).ToArray();
@@ -164,14 +185,17 @@ public sealed partial class DevelopmentDatabaseMaintenance(DevelopmentDatabase d
         var backup=DatabasePathPolicy.Validate(Path.Combine(directory,"before-upgrade.db"));
         Directory.CreateDirectory(directory);
         var financialYearClosing=target is {FinancialYearClosing:true};
-        var diagnostics=target is ({RefundAdjustments:true} or {OutgoingRefundIdentity:true} or {FinancialYearClosing:true})
+        var customerImport=target is {CustomerImport:true};
+        var schemaOnlyBoundary=customerImport?CustomerImportSchema.MigrationId:financialYearClosing?FinancialYearClosingMigration:null;
+        var diagnostics=target is ({RefundAdjustments:true} or {OutgoingRefundIdentity:true} or {FinancialYearClosing:true} or {CustomerImport:true})
             ?new MigrationFailureDiagnostics():null;
         await using var db=database.OpenExisting(diagnostics);
         await db.Database.OpenConnectionAsync(ct);
         var source=(SqliteConnection)db.Database.GetDbConnection();
         var priorHistory=(await db.Database.GetAppliedMigrationsAsync(ct)).ToArray();
-        var priorRows=financialYearClosing?await ReadPriorMigrationRowsAsync(source,ct,FinancialYearClosingMigration):null;
-        var priorSchema=financialYearClosing?await ReadUpgradeSchemaAsync(source,ct):null;
+        var priorRows=schemaOnlyBoundary is not null?await ReadPriorMigrationRowsAsync(source,ct,schemaOnlyBoundary):null;
+        var priorSchema=schemaOnlyBoundary is not null?await ReadUpgradeSchemaAsync(source,ct):null;
+        var journal=customerImport?await ReadJournalEvidenceAsync(source,path,ct):null;
         var before=await DatabasePreservation.CaptureAsync(source,null,ct);
         using(new FileStream(backup,FileMode.CreateNew,FileAccess.Write,FileShare.None)) { }
         await using(var destination=Connection(backup,SqliteOpenMode.ReadWrite))
@@ -192,10 +216,10 @@ public sealed partial class DevelopmentDatabaseMaintenance(DevelopmentDatabase d
             while(await historyReader.ReadAsync(ct)) backupHistory.Add(historyReader.GetString(0));
             if(!backupHistory.SequenceEqual(priorHistory,StringComparer.Ordinal))
                 throw new InvalidOperationException("Safety backup migration history differs from the source.");
-            if(financialYearClosing)
+            if(schemaOnlyBoundary is not null)
             {
                 await historyReader.DisposeAsync();
-                if(!(await ReadPriorMigrationRowsAsync(copy,ct,FinancialYearClosingMigration)).SequenceEqual(priorRows!) ||
+                if(!(await ReadPriorMigrationRowsAsync(copy,ct,schemaOnlyBoundary)).SequenceEqual(priorRows!) ||
                     !(await ReadUpgradeSchemaAsync(copy,ct)).SequenceEqual(priorSchema!))
                     throw new InvalidOperationException("Safety backup schema or migration metadata differs from the source.");
             }
@@ -207,7 +231,7 @@ public sealed partial class DevelopmentDatabaseMaintenance(DevelopmentDatabase d
             Status="VerifiedBeforeMigration",CreatedUtc=DateTime.UtcNow,BackupSha256=backupHash,
             MarkerSha256=markerHash,ApprovedMigrations=pending,
             ProtectedTables=diagnostics is not null?before:null,ProtectedSchema=priorSchema,
-            PriorMigrationRows=priorRows?.Select(x=>new {x.Id,x.ProductVersion}),PlaintextDevelopmentOnly=true
+            PriorMigrationRows=priorRows?.Select(x=>new {x.Id,x.ProductVersion}),Journal=journal,PlaintextDevelopmentOnly=true
         },ct);
         // Recheck history and identity after making the backup; approval never authorizes another pending set.
         var stillPending=await GetReviewedPendingAsync(ct,target);
@@ -220,8 +244,8 @@ public sealed partial class DevelopmentDatabaseMaintenance(DevelopmentDatabase d
             if(!(await db.Database.GetAppliedMigrationsAsync(ct)).SequenceEqual(priorHistory,StringComparer.Ordinal))
                 throw new InvalidOperationException("Migration history changed after backup verification.");
         }
-        if(financialYearClosing &&
-            (!(await ReadPriorMigrationRowsAsync(source,ct,FinancialYearClosingMigration)).SequenceEqual(priorRows!) ||
+        if(schemaOnlyBoundary is not null &&
+            (!(await ReadPriorMigrationRowsAsync(source,ct,schemaOnlyBoundary)).SequenceEqual(priorRows!) ||
              !(await ReadUpgradeSchemaAsync(source,ct)).SequenceEqual(priorSchema!)))
             throw new InvalidOperationException("Database schema or migration metadata changed after backup verification.");
         var maintenanceStarted=false;
@@ -238,6 +262,7 @@ public sealed partial class DevelopmentDatabaseMaintenance(DevelopmentDatabase d
                 if(pending.Count!=1) throw new InvalidOperationException("The numbering rebuild requires a dedicated migration run.");
                 await MigrateNumberingAsync(db,source,ct);
             }
+            else if(customerImport) await db.Database.MigrateAsync(CustomerImportSchema.MigrationId,ct);
             else if(financialYearClosing) await db.Database.MigrateAsync(FinancialYearClosingMigration,ct);
             else if(target is {OutgoingRefundIdentity:true}) await db.Database.MigrateAsync(OutgoingRefundIdentityMigration,ct);
             else if(target is {RefundAdjustments:true}) await db.Database.MigrateAsync(Phase3Chain[^1],ct);
@@ -256,6 +281,25 @@ public sealed partial class DevelopmentDatabaseMaintenance(DevelopmentDatabase d
                     before.Select(x=>x.Name).ToHashSet(StringComparer.Ordinal),ct);
             int? outgoingIdentityObjects=null;
             int? financialYearClosingObjects=null;
+            int? customerImportObjects=null;
+            if(customerImport)
+            {
+                customerImportObjects=await Phase3SchemaVerification.VerifyAsync(db,source,[CustomerImportSchema.MigrationId],
+                    before.Select(x=>x.Name).ToHashSet(StringComparer.Ordinal),ct);
+                var finalSchema=await ReadUpgradeSchemaAsync(source,ct);
+                var added=finalSchema.Where(x=>IsCustomerImportObject(x.Name)).ToArray();
+                if(customerImportObjects!=32 || added.Count(x=>x.Type=="table")!=4 ||
+                    added.Count(x=>x.Type=="index")!=16 || added.Count(x=>x.Type=="trigger")!=12 ||
+                    !finalSchema.Where(x=>!IsCustomerImportObject(x.Name)).SequenceEqual(priorSchema!) ||
+                    !(await ReadPriorMigrationRowsAsync(source,ct,CustomerImportSchema.MigrationId)).SequenceEqual(priorRows!) ||
+                    (await db.Database.GetPendingMigrationsAsync(ct)).Any() ||
+                    !await CustomerImportSchema.IsReadyAsync(db,ct) ||
+                    await db.Set<RolePermission>().AnyAsync(p=>p.ModuleCode==CustomerImportSchema.PermissionModule,ct) ||
+                    await db.Set<UserPermissionOverride>().AnyAsync(p=>p.ModuleCode==CustomerImportSchema.PermissionModule,ct))
+                    throw new InvalidOperationException("Customer Import schema or permission verification failed.");
+                await VerifyCustomerImportSecurityAsync(db,target!.InstallationId,ct);
+                await database.VerifyHealthAsync(db,ct);
+            }
             if(financialYearClosing)
             {
                 financialYearClosingObjects=await Phase3SchemaVerification.VerifyAsync(db,source,[FinancialYearClosingMigration],
@@ -285,7 +329,7 @@ public sealed partial class DevelopmentDatabaseMaintenance(DevelopmentDatabase d
             if(backupHash!=await HashAsync(backup,ct) || markerHash!=await HashAsync(backupMarker,ct)) throw new InvalidOperationException("Safety backup changed.");
             stage="completing installation";
             await ReplaceMarkerAsync(markerPath,migratingMarker,originalMarker);
-            if(target is {RefundAdjustments:false,OutgoingRefundIdentity:false,FinancialYearClosing:false}) await database.VerifyHealthAsync(db,ct);
+            if(target is {RefundAdjustments:false,OutgoingRefundIdentity:false,FinancialYearClosing:false,CustomerImport:false}) await database.VerifyHealthAsync(db,ct);
             else await database.VerifyExistingAsync(ct);
             var evidence=Path.Combine(directory,"completed-upgrade.json");
             await WriteJsonAsync(evidence,new {
@@ -294,6 +338,7 @@ public sealed partial class DevelopmentDatabaseMaintenance(DevelopmentDatabase d
                 BackupPath=backup,MarkerSha256=markerHash,
                 Phase3SchemaObjectsVerified=phase3Objects,OutgoingIdentitySchemaObjectsVerified=outgoingIdentityObjects,
                 FinancialYearClosingSchemaObjectsVerified=financialYearClosingObjects,
+                CustomerImportSchemaObjectsVerified=customerImportObjects,
                 ProtectedTableCount=before.Count,
                 PlaintextDevelopmentOnly=true
             },ct);
@@ -334,6 +379,36 @@ public sealed partial class DevelopmentDatabaseMaintenance(DevelopmentDatabase d
     }
 
     private sealed record UpgradeSchemaObject(string Type,string Name,string Definition);
+
+    private static bool IsCustomerImportObject(string name)=>
+        name is "CustomerImportBatches" or "CustomerImportOutcomes" or "LegacyCustomerIdentityMaps" or "LegacyCustomerFieldBaselines" ||
+        name.StartsWith("IX_Import",StringComparison.Ordinal) || name.StartsWith("UX_Import",StringComparison.Ordinal) ||
+        name.StartsWith("ImportBatch_",StringComparison.Ordinal) || name.StartsWith("ImportOutcome_",StringComparison.Ordinal) ||
+        name.StartsWith("ImportMap_",StringComparison.Ordinal) || name.StartsWith("ImportBaseline_",StringComparison.Ordinal);
+
+    private static async Task VerifyCustomerImportSecurityAsync(BillingDbContext db,Guid id,CancellationToken ct)
+    {
+        var installation=await db.Set<Installation>().AsNoTracking().SingleAsync(ct);
+        var security=await db.Set<DatabaseSecurityMetadata>().AsNoTracking().SingleAsync(ct);
+        if(installation.Id!=id || installation.SetupState!="Configured" ||
+            installation.DatabaseMode!="PlaintextDevelopment" || security.InstallationId!=id ||
+            security.Mode!="PlaintextDevelopment" || security.KeyGenerationId is not null || security.CipherProfile is not null ||
+            await db.Set<KeyEnvelopeMetadata>().AnyAsync(ct))
+            throw new DatabaseStartupException(DatabaseStartupProblem.IdentityMismatch);
+    }
+
+    private sealed record JournalEvidence(string Mode,long? WalBytes,long? JournalBytes);
+
+    private static async Task<JournalEvidence> ReadJournalEvidenceAsync(SqliteConnection source,string path,CancellationToken ct)
+    {
+        await using var command=source.CreateCommand();
+        command.CommandText="PRAGMA journal_mode";
+        var mode=await command.ExecuteScalarAsync(ct) as string;
+        if(mode is not ("delete" or "truncate" or "persist" or "wal"))
+            throw new InvalidOperationException("Unsupported development database journal mode.");
+        static long? Size(string name)=>File.Exists(name)?new FileInfo(name).Length:null;
+        return new(mode,Size(path+"-wal"),Size(path+"-journal"));
+    }
 
     private static bool IsFinancialYearClosingObject(string name) =>
         name is "FinancialYearLifecycleOperations" or "FinancialYearClosingPositions" or "IX_YearLifecycle_History" ||
@@ -562,6 +637,8 @@ public sealed partial class DevelopmentDatabaseMaintenance(DevelopmentDatabase d
         catalogAdditions.AddRange(phase3Modules.Where(x=>pending.Contains(Phase3Chain[x.Migration],StringComparer.Ordinal)).Select(x=>(x.Code,x.Name)));
         if(pending.Contains(OutgoingRefundIdentityMigration,StringComparer.Ordinal))
             catalogAdditions.Add(("outgoing-refund-identity","Outgoing refund identity"));
+        if(pending.Contains(CustomerImportSchema.MigrationId,StringComparer.Ordinal))
+            catalogAdditions.Add((CustomerImportSchema.PermissionModule,"Customer Import"));
         if(catalogAdditions.Count>0)
         {
             await using var copy=Connection(backup,SqliteOpenMode.ReadOnly);

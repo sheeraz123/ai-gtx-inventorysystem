@@ -271,6 +271,10 @@ public sealed class SecurityAdministrationStore(DevelopmentDatabase database,IPa
     private async Task<SecurityResult> SaveRole(BillingDbContext db,SecurityRequest request,Guid actor,CancellationToken ct)
     {
         var draft=request.Role!;
+        var selected=(draft.Permissions ?? []).ToHashSet(StringComparer.Ordinal);
+        if(PermissionCatalog.All.Any(x=>x.StoredModule==CustomerImportSchema.PermissionModule && selected.Contains(x.Code)) &&
+            !await CustomerImportSchema.IsReadyAsync(db,ct))
+            return Invalid("Customer Import permissions require the controlled Customer Import schema upgrade.");
         var creating=request.Id is null;
         var role=creating ? new Role { CreatedUtc=clock.GetUtcNow().UtcDateTime,CreatedByUserId=actor } :
             await db.Set<Role>().SingleOrDefaultAsync(x=>x.Id==request.Id,ct);
@@ -295,7 +299,6 @@ public sealed class SecurityAdministrationStore(DevelopmentDatabase database,IPa
         Audit(db,actor,creating?"RoleCreated":"RoleUpdated","Role",role.Id);
 
         var current=await db.Set<RolePermission>().Where(x=>x.RoleId==role.Id).ToListAsync(ct);
-        var selected=(draft.Permissions ?? []).ToHashSet(StringComparer.Ordinal);
         var moduleCodes=(await db.Set<Module>().Select(x=>x.Code).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
         foreach (var definition in PermissionCatalog.All)
         {

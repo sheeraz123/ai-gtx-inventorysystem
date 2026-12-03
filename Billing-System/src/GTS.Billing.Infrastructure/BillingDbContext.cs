@@ -20,6 +20,7 @@ public sealed class BillingDbContext(DbContextOptions<BillingDbContext> options)
         TaxSchema.Configure(modelBuilder);
         NumberingSchema.Configure(modelBuilder);
         FinancialYearClosingSchema.ConfigureV1(modelBuilder, runtime:true);
+        CustomerImportSchema.ConfigureV1(modelBuilder, runtime:true);
         CustomerRefundSchema.Configure(modelBuilder);
         RefundDisbursementSchema.Configure(modelBuilder);
         RefundCorrectionSchema.Configure(modelBuilder);

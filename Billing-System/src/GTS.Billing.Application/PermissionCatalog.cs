@@ -25,6 +25,12 @@ public static class PermissionCatalog
         new("Customer.BankView","Customer","customer","ViewReports"),
         new("Customer.BankEdit","Customer","customer","SelectBank"),
         new("Customer.InternalNotes","Customer","customer","ChangeSignature"),
+        new("CustomerImport.View","Customer Import","customer-import","View"),
+        new("CustomerImport.Insert","Customer Import","customer-import","Create"),
+        new("CustomerImport.Update","Customer Import","customer-import","Edit"),
+        new("CustomerImport.Resolve","Customer Import","customer-import","ManageSettings"),
+        new("CustomerImport.ViewHistory","Customer Import","customer-import","ViewReports"),
+        new("CustomerImport.ExportValidation","Customer Import","customer-import","Export"),
         new("Category.View","Category","category","View"),
         new("Category.Create","Category","category","Create"),
         new("Category.Edit","Category","category","Edit"),
@@ -196,6 +202,10 @@ public sealed record AccessSnapshot(bool IsSuperAdmin, Guid? CurrentCompanyId, I
     {
         "dashboard" => true, "company" => IsSuperAdmin || Companies.Count > 0,
         "customer" => Allows("Customer.View"), "category" => Allows("Category.View"), "product" => Allows("Product.View"),
+        "customer-import" or "customer-import-template" or "customer-import-history" => IsSuperAdmin ||
+            Companies.Any(company=>company.Permissions.Contains("Customer.View") &&
+                company.Permissions.Contains("CustomerImport.View") &&
+                (module!="customer-import-history" || company.Permissions.Contains("CustomerImport.ViewHistory"))),
         "envelope-printing"=>Allows("Customer.View") && Allows("EnvelopePrinting.Print"),
         "unit" => Allows("Unit.View"), "brand" => Allows("Brand.View"),
         "hsnsac" => Allows("TaxClassification.View"), "tax" or "taxassignments" => Allows("GstRate.View"),

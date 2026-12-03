@@ -7,7 +7,8 @@ namespace GTS.Billing.Presentation.Wpf;
 public sealed record PlannedModule(string Code, string Title)
 {
     public string Status => Code is "dashboard" or "company" or "customer" or "category" or "product" or "unit" or "brand" or "hsnsac" or "tax" or "taxassignments" or "financialyear" or "documentseries" or "invoice" or "customer-ledger" or "users" or "settings" ? "Available" : "Planned";
-    public string Description => Status == "Available" ? Title : $"{Title} is planned. No business workflow is implemented for this module.";
+    public string Description => Status == "Available" || Code.StartsWith("customer-import",StringComparison.Ordinal) ? Title :
+        $"{Title} is planned. No business workflow is implemented for this module.";
     public string Caption=>Code switch
     {
         "financialyear"=>SettingsDisplay.Text("Numbering.YearTitle",Title),
@@ -43,6 +44,7 @@ public sealed record ShellMenuEntry(PlannedModule Module, IRelayCommand<PlannedM
         "credit"=>"\uE710",
         "debit"=>"\uE738",
         "backup"=>"\uE8B7",
+        "customer-import"=>"\uE8B5","customer-import-template"=>"\uE896","customer-import-history"=>"\uE81C",
         "settings"=>"\uE713",
         _=>"\uE8A5"
     };
@@ -70,7 +72,9 @@ public sealed class ShellViewModel : ObservableObject
         new("proforma", "Proforma Invoice"), new("invoice", "Sales Invoice"), new("retail", "Retail Invoice"),
         new("credit", "Credit Note"), new("debit", "Debit Note"), new("reports", "Reports"),
         new("users", "User Management"), new("backup", "Backup and Restore"), new("settings", "Settings"),
-        new("envelope-printing","Envelope Printing"),new("customer-ledger","Customer Ledger")
+        new("envelope-printing","Envelope Printing"),new("customer-ledger","Customer Ledger"),
+        new("customer-import","Import Customers"),new("customer-import-template","Download Templates"),
+        new("customer-import-history","Import History")
     });
     private PlannedModule selectedModule;
     public Func<PlannedModule, bool>? NavigationGuard { get; set; }
@@ -100,6 +104,8 @@ public sealed class ShellViewModel : ObservableObject
     public IReadOnlyList<ShellMenuEntry> MasterMenu => Visible("master",masters);
     public IReadOnlyList<ShellMenuEntry> TransactionMenu => Visible("transactions",transactions);
     public IReadOnlyList<ShellMenuEntry> PrintingMenu => Visible("printing",printing);
+    public IReadOnlyList<ShellMenuEntry> ImportMenu=>Visible("customer-import-center",imports);
+    public bool HasImports=>ImportMenu.Count>0;
     public bool HasPrinting=>PrintingMenu.Count>0;
     public string PrintingCaption=>ConfigurationModule.MenuCaption(SettingsDisplay.Current,"printing","Printing");
     public IReadOnlyList<ShellMenuEntry> AdministrationMenu => Visible("administration",administration);
@@ -134,6 +140,7 @@ public sealed class ShellViewModel : ObservableObject
     public string CurrentDescription=>SelectedModule.Code=="dashboard"?SettingsDisplay.Current.Get(SettingsRegistry.Welcome):SelectedModule.Description;
     public void RefreshDisplay()
     {
+        OnPropertyChanged(nameof(ImportMenu));OnPropertyChanged(nameof(HasImports));
         OnPropertyChanged(nameof(PrintingMenu));OnPropertyChanged(nameof(HasPrinting));OnPropertyChanged(nameof(PrintingCaption));
         OnPropertyChanged(nameof(MasterMenu));OnPropertyChanged(nameof(TransactionMenu));OnPropertyChanged(nameof(AdministrationMenu));
         OnPropertyChanged(nameof(HasMasters));OnPropertyChanged(nameof(HasTransactions));OnPropertyChanged(nameof(HasAdministration));
@@ -157,6 +164,7 @@ public sealed class ShellViewModel : ObservableObject
     public void SetAccess(AccessSnapshot value)
     {
         access=value;
+        OnPropertyChanged(nameof(ImportMenu));OnPropertyChanged(nameof(HasImports));
         OnPropertyChanged(nameof(PrintingMenu));OnPropertyChanged(nameof(HasPrinting));
         OnPropertyChanged(nameof(MasterMenu));OnPropertyChanged(nameof(TransactionMenu));OnPropertyChanged(nameof(AdministrationMenu));
         OnPropertyChanged(nameof(HasMasters));OnPropertyChanged(nameof(HasTransactions));OnPropertyChanged(nameof(HasAdministration));
@@ -173,6 +181,7 @@ public sealed class ShellViewModel : ObservableObject
     {
         get;
     }
+    private readonly ShellMenuEntry[] imports;
     public ShellViewModel(string databaseStatus = "No database configured. Explicit development initialization is required.")
     {
         selectedModule = Modules[0];
@@ -181,6 +190,7 @@ public sealed class ShellViewModel : ObservableObject
         masters = MenuEntries("company", "customer", "category", "product", "unit", "brand", "hsnsac", "tax", "taxassignments", "financialyear", "documentseries", "price", "payment");
         transactions = MenuEntries("quotation", "proforma", "invoice", "customer-ledger", "retail", "credit", "debit");
         printing = MenuEntries("envelope-printing");
+        imports = MenuEntries("customer-import","customer-import-template","customer-import-history");
         administration = MenuEntries("users", "backup", "settings");
     }
 

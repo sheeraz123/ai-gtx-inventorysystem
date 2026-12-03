@@ -285,7 +285,7 @@ public sealed class CustomerStore(DevelopmentDatabase database) : ICustomerStore
             if(item.Id is null) db.Add(row);Copy(item,row);row.NormalizedMobile=CustomerRules.NormalizePhone(item.Mobile);
         }
         var opening=await db.Set<CustomerOpeningBalanceDraft>().SingleOrDefaultAsync(x=>x.CompanyId==customer.CompanyId&&x.CustomerId==customer.Id,ct);
-        if(opening is null) {opening=new CustomerOpeningBalanceDraft {CompanyId=customer.CompanyId,CustomerId=customer.Id};db.Add(opening);}
+        if(opening is null) {opening=NewOpeningDraft(customer);db.Add(opening);}
         Copy(d.Opening,opening);
         var bank=await db.Set<CustomerBankDetail>().SingleOrDefaultAsync(x=>x.CompanyId==customer.CompanyId&&x.CustomerId==customer.Id,ct);
         var hasBank=d.Bank is not null&&typeof(CustomerBankDraft).GetProperties().Any(p=>!string.IsNullOrWhiteSpace((string?)p.GetValue(d.Bank)));
@@ -296,6 +296,9 @@ public sealed class CustomerStore(DevelopmentDatabase database) : ICustomerStore
         }
         else if(bank is not null) bank.IsActive=false;
     }
+
+    internal static CustomerOpeningBalanceDraft NewOpeningDraft(Customer customer) =>
+        new() {CompanyId=customer.CompanyId,CustomerId=customer.Id};
 
     private static async Task<CustomerDetail> Read(BillingDbContext db,Customer c,CancellationToken ct)
     {
