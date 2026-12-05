@@ -11,7 +11,7 @@
  </UserControl.Resources>
  <DockPanel Margin="12">
   <StackPanel DockPanel.Dock="Top">
-   <Border x:Name="TitleBanner" Background="{DynamicResource Palette.InvoiceHeading}" CornerRadius="6" Margin="0,0,0,6">
+   <Border x:Name="TitleBanner" Background="{DynamicResource Palette.PageTitle}" CornerRadius="6" Margin="0,0,0,6">
     <DockPanel>
      <ContentControl x:Name="NewInvoiceHost" DockPanel.Dock="Right"/>
      <TextBlock Text="{DynamicResource Display.Sales.Title}" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center"/>
@@ -108,18 +108,7 @@
    <DataGrid x:Name="InvoiceGrid" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}" IsReadOnly="True"
     AutoGenerateColumns="False" CanUserAddRows="False" SelectionMode="Single" SelectionUnit="FullRow" Sorting="SortInvoices"
     EnableRowVirtualization="True" EnableColumnVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling"
-    Background="{DynamicResource Palette.Surface}" RowBackground="{DynamicResource Palette.Surface}" Foreground="{DynamicResource Palette.Text}"
-    AlternatingRowBackground="{DynamicResource Palette.Alternate}" AlternationCount="2"
-    local:MasterGridInteraction.ViewRowCommand="{Binding ViewCommand}">
-    <DataGrid.ColumnHeaderStyle>
-     <Style TargetType="DataGridColumnHeader">
-      <Setter Property="Padding" Value="8,7"/>
-      <Setter Property="Background" Value="{DynamicResource Palette.InvoiceHeading}"/>
-      <Setter Property="Foreground" Value="{DynamicResource Palette.Text}"/>
-      <Setter Property="FontWeight" Value="SemiBold"/>
-     </Style>
-    </DataGrid.ColumnHeaderStyle>
-   </DataGrid>
+    local:MasterGridInteraction.ViewRowCommand="{Binding ViewCommand}"/>
    <TextBlock IsHitTestVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" Text="No invoices match these filters.">
     <TextBlock.Style>
      <Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
@@ -132,11 +121,12 @@
    </TextBlock>
    <GridSplitter x:Name="DetailDivider" Grid.Column="1" Width="8" HorizontalAlignment="Center" VerticalAlignment="Stretch"
     Background="{DynamicResource Palette.Canvas}" Visibility="Collapsed"/>
-   <Expander x:Name="DetailPanel" Grid.Column="2" Header="Invoice details" Visibility="Collapsed" IsExpanded="True"
+   <Expander x:Name="DetailPanel" Grid.Column="2" Header="Invoice details" ToolTip="Invoice details" Visibility="Collapsed" IsExpanded="True"
      Expanded="ToggleDetails" Collapsed="ToggleDetails" Background="{DynamicResource Palette.Surface}"
-     BorderBrush="{DynamicResource Palette.GridLine}" BorderThickness="1" Padding="10">
+     Foreground="{DynamicResource Palette.Text}" BorderBrush="{DynamicResource Palette.GridLine}" BorderThickness="1" Padding="10">
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-     <StackPanel>
+     <StackPanel TextElement.Foreground="{DynamicResource Palette.Text}">
+     <StackPanel Margin="0,0,12,5">
       <TextBlock Text="{Binding Selected.Number}" FontSize="20" FontWeight="SemiBold"/>
       <TextBlock Text="{Binding Selected.Customer,TargetNullValue='Select an invoice to see its details.'}" TextWrapping="Wrap"/>
       <TextBlock Text="{Binding Selected.TaxType}" Margin="0,4,0,0"/>
@@ -144,13 +134,15 @@
       <TextBlock Text="{Binding SelectedDetail.Customer.Code,StringFormat='Customer code: {0}'}"/>
       <TextBlock Text="{Binding SelectedDetail.Customer.Gstin,StringFormat='GSTIN: {0}'}"/>
       <TextBlock Text="{Binding SelectedDetail.Customer.BillTo.Line1}" TextWrapping="Wrap"/>
-      <Separator Margin="0,8"/>
+     </StackPanel>
+     <StackPanel Margin="0,4,0,5">
       <TextBlock Text="{Binding Selected.Taxable,StringFormat='Taxable value: {0:N2}'}"/>
       <TextBlock Text="{Binding SelectedDetail.Amounts.Cgst,StringFormat='CGST: {0:N2}'}"/>
       <TextBlock Text="{Binding SelectedDetail.Amounts.Sgst,StringFormat='SGST: {0:N2}'}"/>
       <TextBlock Text="{Binding SelectedDetail.Amounts.Igst,StringFormat='IGST: {0:N2}'}"/>
       <TextBlock Text="{Binding Selected.Tax,StringFormat='GST total: {0:N2}'}"/>
       <TextBlock Text="{Binding Selected.Total,StringFormat='Grand total: {0:N2}'}" FontWeight="Bold" Margin="0,5,0,0"/>
+     </StackPanel>
      </StackPanel>
     </ScrollViewer>
    </Expander>

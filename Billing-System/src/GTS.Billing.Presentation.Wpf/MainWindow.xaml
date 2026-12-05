@@ -10,7 +10,51 @@
               Text="{Binding Tag,RelativeSource={RelativeSource AncestorType=MenuItem}}"/>
    <AccessText Text="{Binding}" VerticalAlignment="Center"/>
   </StackPanel></DataTemplate>
-  <Style x:Key="ShellSubmenuItem" TargetType="MenuItem">
+  <Style x:Key="ShellMenuItem" TargetType="MenuItem">
+   <Setter Property="Foreground" Value="{DynamicResource Palette.Text}"/>
+   <Setter Property="Padding" Value="9,5"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="MenuItem">
+      <Border x:Name="ItemSurface" Background="Transparent" Padding="{TemplateBinding Padding}">
+       <DockPanel LastChildFill="True">
+        <TextBlock x:Name="Arrow" DockPanel.Dock="Right" Text="▾" Margin="6,0,0,0"
+                   VerticalAlignment="Center" Visibility="Collapsed"/>
+        <Popup x:Name="PART_Popup" Placement="Bottom" PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"
+               IsOpen="{Binding IsSubmenuOpen,RelativeSource={RelativeSource TemplatedParent}}" AllowsTransparency="True"
+               Focusable="False">
+         <Border Background="{DynamicResource Palette.Surface}" BorderBrush="{DynamicResource Palette.GridLine}"
+                 BorderThickness="1" Padding="3" MinWidth="184">
+          <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto"
+                        MaxHeight="{Binding Source={x:Static SystemParameters.WorkArea},Path=Height}">
+           <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+          </ScrollViewer>
+         </Border>
+        </Popup>
+        <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
+       </DockPanel>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="HasItems" Value="True"><Setter TargetName="Arrow" Property="Visibility" Value="Visible"/></Trigger>
+       <Trigger Property="IsChecked" Value="True">
+        <Setter TargetName="ItemSurface" Property="Background" Value="{DynamicResource Shell.LoginHighlight}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Shell.LoginHighlightText}"/>
+       </Trigger>
+       <Trigger Property="IsHighlighted" Value="True">
+        <Setter TargetName="ItemSurface" Property="Background" Value="{DynamicResource Shell.LoginHighlight}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Shell.LoginHighlightText}"/>
+       </Trigger>
+       <Trigger Property="IsSubmenuOpen" Value="True">
+        <Setter TargetName="ItemSurface" Property="Background" Value="{DynamicResource Shell.LoginHighlight}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Shell.LoginHighlightText}"/>
+       </Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter TargetName="ItemSurface" Property="Opacity" Value=".55"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <Style x:Key="ShellSubmenuItem" TargetType="MenuItem" BasedOn="{StaticResource ShellMenuItem}">
    <Setter Property="Header" Value="{Binding Title}"/>
    <Setter Property="Tag" Value="{Binding Icon}"/>
    <Setter Property="HeaderTemplate" Value="{StaticResource ShellIconHeader}"/>
@@ -18,8 +62,9 @@
    <Setter Property="CommandParameter" Value="{Binding Module}"/>
    <Setter Property="MinWidth" Value="184"/>
   </Style>
-  <Style x:Key="ShellMenuHeader" TargetType="MenuItem">
-   <Setter Property="Padding" Value="15,7"/>
+  <Style x:Key="ShellMenuHeader" TargetType="MenuItem" BasedOn="{StaticResource ShellMenuItem}">
+   <Setter Property="Foreground" Value="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Menu}}"/>
+   <Setter Property="Padding" Value="9,7"/>
    <Setter Property="HeaderTemplate" Value="{StaticResource ShellIconHeader}"/>
    <EventSetter Event="SubmenuOpened" Handler="PlaceNavigationSubmenu"/>
   </Style>
@@ -28,31 +73,30 @@
  <local:AuthenticationView x:Name="AuthenticationPanel" />
  <DockPanel x:Name="BillingShell" Visibility="Collapsed" Background="{DynamicResource Palette.Canvas}"
   TextElement.Foreground="{DynamicResource Palette.Text}" TextElement.FontSize="{DynamicResource Display.FontSize}">
-  <Border DockPanel.Dock="Top" Background="{DynamicResource Palette.ShellHeader}" Padding="{DynamicResource Display.BodyPadding}">
+  <Border DockPanel.Dock="Top" Background="{DynamicResource Shell.LoginHeader}" Padding="10,5">
    <DockPanel LastChildFill="True">
-    <Menu DockPanel.Dock="Right" VerticalAlignment="Top" Margin="12,0,0,0"
-          Background="{DynamicResource Palette.Surface}" Foreground="{DynamicResource Palette.Text}"
+    <Menu DockPanel.Dock="Right" VerticalAlignment="Center" Margin="8,0,0,0"
+          Background="Transparent" Foreground="{DynamicResource Shell.LoginHeaderText}"
           AutomationProperties.Name="Account">
      <MenuItem x:Name="AccountMenu" Header="Account actions" AutomationProperties.Name="Account actions"
-               ToolTip="Account actions" Padding="11,8" MouseEnter="OpenNavigationSubmenu">
+               ToolTip="Account actions" Padding="8,5" MouseEnter="OpenNavigationSubmenu"
+               Style="{StaticResource ShellMenuHeader}">
       <MenuItem.HeaderTemplate><DataTemplate>
        <TextBlock Text="&#xE77B;" FontFamily="Segoe MDL2 Assets" FontSize="20"
                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </DataTemplate></MenuItem.HeaderTemplate>
       <MenuItem x:Name="Regenerate" Header="Regenerate recovery codes" Tag="&#xE72E;"
-                HeaderTemplate="{StaticResource ShellIconHeader}" Click="RegenerateClicked"/>
+                Style="{StaticResource ShellMenuItem}" HeaderTemplate="{StaticResource ShellIconHeader}" Click="RegenerateClicked"/>
       <MenuItem Header="Change password" Tag="&#xE72E;"
-                HeaderTemplate="{StaticResource ShellIconHeader}" Click="ChangePasswordClicked"/>
+                Style="{StaticResource ShellMenuItem}" HeaderTemplate="{StaticResource ShellIconHeader}" Click="ChangePasswordClicked"/>
       <MenuItem Header="_Sign out" Tag="&#xE8AC;"
-                HeaderTemplate="{StaticResource ShellIconHeader}" Click="LogoutClicked"/>
+                Style="{StaticResource ShellMenuItem}" HeaderTemplate="{StaticResource ShellIconHeader}" Click="LogoutClicked"/>
      </MenuItem>
     </Menu>
-    <StackPanel>
-   <TextBlock Text="{DynamicResource Display.App.Title}" FontSize="25" Foreground="White" FontWeight="SemiBold" />
-   <TextBlock Text="{DynamicResource Display.App.Subtitle}" Foreground="#CBD5E1" Margin="0,5,0,0" />
-   <TextBlock x:Name="CurrentCompanyIndicator" Text="No company selected" Foreground="White" Margin="0,5,0,0" />
-   <local:NoticeBanner x:Name="SignInNotice" Kind="Success" Margin="0,5,0,0" />
-    </StackPanel>
+    <TextBlock x:Name="CurrentCompanyIndicator" DockPanel.Dock="Left" Text="No company selected"
+       Foreground="{DynamicResource Shell.LoginHeaderText}" FontSize="18" FontWeight="SemiBold"
+       MaxWidth="230" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"
+       VerticalAlignment="Center" Margin="0,0,10,0"/>
    </DockPanel>
   </Border>
   <Border DockPanel.Dock="Bottom" Background="#FFF2CC" Padding="16"><StackPanel>

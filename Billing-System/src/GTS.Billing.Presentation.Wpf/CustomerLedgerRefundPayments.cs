@@ -64,6 +64,7 @@ public partial class CustomerLedgerView
         if(seeLines)
         {
             grid.Columns.Add(new DataGridComboBoxColumn {Header="Payment mode",ItemsSource=RefundDisbursementModes.All,
+                ElementStyle=(Style)FindResource("BillingGridComboBoxDisplay"),EditingElementStyle=(Style)FindResource("BillingComboBox"),
                 SelectedItemBinding=new Binding(nameof(RefundPaymentEditorRow.Mode))});
             (string Header,string Member)[] columns=[("Amount (₹)",nameof(RefundPaymentEditorRow.Amount)),
                 ("Effective date (yyyy-MM-dd)",nameof(RefundPaymentEditorRow.Date)),

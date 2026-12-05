@@ -4,7 +4,7 @@
  xmlns:local="clr-namespace:GTS.Billing.Presentation.Wpf">
  <UserControl.Resources>
   <BooleanToVisibilityConverter x:Key="Visible"/>
-  <Style TargetType="Button"><Setter Property="Margin" Value="0,0,7,4"/><Setter Property="Padding" Value="10,5"/></Style>
+  <Style TargetType="Button" BasedOn="{StaticResource BillingButton}"><Setter Property="Margin" Value="0,0,7,4"/><Setter Property="Padding" Value="10,5"/></Style>
  </UserControl.Resources>
  <DockPanel Margin="16" TextElement.Foreground="{DynamicResource Palette.Text}">
   <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">

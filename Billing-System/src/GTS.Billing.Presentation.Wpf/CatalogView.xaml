@@ -72,7 +72,7 @@
     <Grid>
      <DataGrid ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}" IsReadOnly="True" AutoGenerateColumns="False"
       CanUserAddRows="False" SelectionMode="Single" local:MasterGridInteraction.ViewRowCommand="{Binding ViewCommand}" AutomationProperties.Name="Product categories" local:SettingsDisplay.GridId="Categories">
-      <DataGrid.Style><Style TargetType="DataGrid"><Style.Triggers>
+      <DataGrid.Style><Style TargetType="DataGrid" BasedOn="{StaticResource BillingGrid}"><Style.Triggers>
        <DataTrigger Binding="{Binding Products}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
       </Style.Triggers></Style></DataGrid.Style>
       <DataGrid.Columns>
@@ -110,12 +110,12 @@
      <WrapPanel DockPanel.Dock="Bottom" Margin="0,8">
       <Button Content="{DynamicResource Display.Common.Edit}" Command="{Binding EditCommand}" Visibility="{Binding ViewOnly,Converter={StaticResource Visible}}" Padding="10,5"/>
       <Button Content="{DynamicResource Display.Common.Save}" Command="{Binding SaveCommand}" IsEnabled="{Binding CanSave}" Padding="10,5">
-       <Button.Style><Style TargetType="Button"><Style.Triggers>
+       <Button.Style><Style TargetType="Button" BasedOn="{StaticResource BillingButton}"><Style.Triggers>
         <DataTrigger Binding="{Binding ViewOnly}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
        </Style.Triggers></Style></Button.Style>
       </Button>
       <Button Click="CloseEditor" Margin="6,0" Padding="10,5">
-       <Button.Style><Style TargetType="Button"><Setter Property="Content" Value="{DynamicResource Display.Common.Cancel}"/><Style.Triggers>
+       <Button.Style><Style TargetType="Button" BasedOn="{StaticResource BillingButton}"><Setter Property="Content" Value="{DynamicResource Display.Common.Cancel}"/><Style.Triggers>
         <DataTrigger Binding="{Binding ViewOnly}" Value="True"><Setter Property="Content" Value="{DynamicResource Display.Common.Close}"/></DataTrigger>
        </Style.Triggers></Style></Button.Style>
       </Button>

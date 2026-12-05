@@ -32,15 +32,15 @@ public partial class SalesInvoiceView : UserControl
         var settings=SettingsDisplay.Current;
         var layout=settings.Get(SettingsRegistry.InvoiceListLayout);
         var classic=layout==SalesListConfiguration.Classic;
-        var split=layout==SalesListConfiguration.Split;
+        var side=SalesInvoiceViewModel.ShowInvoiceDetails;
         TitleBanner.Padding=new Thickness(12,classic?5:12,12,classic?5:12);
         InvoiceGrid.MinRowHeight=classic?24:32;
         InvoiceGrid.RowHeight=classic?26:34;
-        DetailColumn.Width=split?new GridLength(320):new GridLength(0);
-        DetailColumn.MinWidth=split?46:0;
-        DetailDivider.Visibility=DetailPanel.Visibility=split?Visibility.Visible:Visibility.Collapsed;
-        Grid.SetColumnSpan(InvoiceGrid,split?1:3);
-        if(split) DetailPanel.IsExpanded=true;
+        DetailColumn.MinWidth=side?46:0;
+        DetailColumn.Width=side?new GridLength(DetailPanel.IsExpanded?280:46):new GridLength(0);
+        DetailDivider.Visibility=side?Visibility.Visible:Visibility.Collapsed;
+        DetailPanel.Visibility=side?Visibility.Visible:Visibility.Collapsed;
+        Grid.SetColumnSpan(InvoiceGrid,side?1:3);
 
         NewInvoiceHost.Content=CreateAction("New",Rule("Actions.New"));
         RefreshHost.Content=CreateAction("Refresh",Rule("Actions.Refresh"));
@@ -49,13 +49,18 @@ public partial class SalesInvoiceView : UserControl
         BuildToolbar(FilterHost,"Filters",settings.Get(SettingsRegistry.InvoiceFilterArrangement)=="Stacked",
             (id,rule)=>CreateFilter(id,rule,classic),id=>id is not ("Search" or "From" or "To"));
         BuildToolbar(ActionHost,"Actions",settings.Get(SettingsRegistry.InvoiceActionArrangement)=="Stacked",
-            CreateAction,id=>id is not ("New" or "Refresh"));
+            CreateAction,id=>id is "Edit" or "Finalize" or "DeleteDraft");
 
         InvoiceGrid.Columns.Clear();
         foreach(var (id,rule) in Rules("Columns"))
         {
             var numeric=id is "Tax" or "Taxable" or "Total";
-            var column=new DataGridTextColumn {Header=rule.Label,Width=rule.Width,
+            var width=side?(id,rule.Width) switch
+            {
+                ("Date",115)=>96,("Number",140)=>125,("Customer",230)=>145,
+                ("TaxType",125)=>110,("Total",120)=>104,("Status",105)=>86,_=>rule.Width
+            }:rule.Width;
+            var column=new DataGridTextColumn {Header=rule.Label,Width=width,
                 SortMemberPath=id,Binding=new Binding(id) {StringFormat=numeric?"N2":id=="Date"?"dd/MM/yyyy":null}};
             if(numeric)
             {
@@ -74,6 +79,43 @@ public partial class SalesInvoiceView : UserControl
             stretchColumn.MinWidth=stretchColumn.Width.Value;
             stretchColumn.Width=new DataGridLength(1,DataGridLengthUnitType.Star);
         }
+        AddRowActions();
+        if(side && DataContext is SalesInvoiceViewModel model) model.RefreshSelectedDetail();
+    }
+
+    private void AddRowActions()
+    {
+        var actions=Rules("Actions").Where(action=>action.Id is "View" or "PrintPreview" or "CancelInvoice").ToArray();
+        if(actions.Length==0) return;
+        var buttons=new FrameworkElementFactory(typeof(StackPanel));
+        buttons.SetValue(StackPanel.OrientationProperty,Orientation.Horizontal);
+        buttons.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);
+        var template=new DataTemplate {VisualTree=buttons};
+        foreach(var (id,rule) in actions)
+        {
+            var button=new FrameworkElementFactory(typeof(Button),"Row"+id);
+            button.SetValue(FrameworkElement.WidthProperty,25d);
+            button.SetValue(FrameworkElement.HeightProperty,23d);
+            button.SetValue(FrameworkElement.MarginProperty,new Thickness(2,0,2,0));
+            button.SetValue(Control.PaddingProperty,new Thickness(0));
+            button.SetValue(Control.FontFamilyProperty,new System.Windows.Media.FontFamily("Segoe MDL2 Assets"));
+            button.SetValue(ContentControl.ContentProperty,id switch {"View"=>"\uE890","PrintPreview"=>"\uE749",_=>"\uE711"});
+            button.SetValue(FrameworkElement.ToolTipProperty,rule.Label);
+            button.SetValue(System.Windows.Automation.AutomationProperties.NameProperty,rule.Label);
+            button.SetBinding(Button.CommandProperty,new Binding("DataContext.Row"+id+"Command")
+                {RelativeSource=new RelativeSource(RelativeSourceMode.FindAncestor,typeof(DataGrid),1)});
+            button.SetBinding(Button.CommandParameterProperty,new Binding());
+            buttons.AppendChild(button);
+            if(id=="View") continue;
+            foreach(var (property,value) in new[]{("Finalized",false),("Cancelled",true)})
+            {
+                var hide=new DataTrigger {Binding=new Binding(property),Value=value};
+                hide.Setters.Add(new Setter(VisibilityProperty,Visibility.Collapsed,"Row"+id));
+                template.Triggers.Add(hide);
+            }
+        }
+        InvoiceGrid.Columns.Add(new DataGridTemplateColumn {Header="Actions",CellTemplate=template,
+            CanUserSort=false,CanUserReorder=false,CanUserResize=false,Width=Math.Max(70,actions.Length*29+8)});
     }
 
     private void SortInvoices(object sender,DataGridSortingEventArgs e)
@@ -173,7 +215,7 @@ public partial class SalesInvoiceView : UserControl
     private void ToggleDetails(object sender,RoutedEventArgs e)
     {
         if(!IsLoaded || DetailColumn is null || DetailPanel.Visibility!=Visibility.Visible) return;
-        DetailColumn.Width=new GridLength(DetailPanel.IsExpanded?320:46);
+        DetailColumn.Width=new GridLength(DetailPanel.IsExpanded?280:46);
         DetailPanel.Header=DetailPanel.IsExpanded?"Invoice details":null;
     }
 }
@@ -231,7 +273,14 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
     [ObservableProperty] private string _customerText="";
     [ObservableProperty] private SalesCategoryFilter? _category;
     [ObservableProperty] private SalesInvoiceSnapshot? _selectedDetail;
-    public bool IsSplit=>SettingsDisplay.Current.Get(SettingsRegistry.InvoiceListLayout)==SalesListConfiguration.Split;
+    internal static bool ShowInvoiceDetails
+    {
+        get
+        {
+            var layout=SettingsDisplay.Current.Get(SettingsRegistry.InvoiceListLayout);
+            return layout==SalesListConfiguration.Split || SettingsDisplay.UsesDarkTheme && layout!=SalesListConfiguration.Classic;
+        }
+    }
     [ObservableProperty] private string _message="";
     [ObservableProperty] private SalesChoice? _year;
     [ObservableProperty] private SalesChoice? _customer;
@@ -283,6 +332,8 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
         RefreshCommand.NotifyCanExecuteChanged();NewCommand.NotifyCanExecuteChanged();ViewCommand.NotifyCanExecuteChanged();
         EditCommand.NotifyCanExecuteChanged();FinalizeCommand.NotifyCanExecuteChanged();
         PrintPreviewCommand.NotifyCanExecuteChanged();
+        RowViewCommand.NotifyCanExecuteChanged();RowPrintPreviewCommand.NotifyCanExecuteChanged();
+        RowCancelInvoiceCommand.NotifyCanExecuteChanged();
         DeleteDraftCommand.NotifyCanExecuteChanged();CancelInvoiceCommand.NotifyCanExecuteChanged();
         PreviousPageCommand.NotifyCanExecuteChanged();NextPageCommand.NotifyCanExecuteChanged();
     }
@@ -290,9 +341,13 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
     partial void OnSelectedChanged(SalesRow? value)
     {
         Notify();
+        RefreshSelectedDetail();
+    }
+    internal void RefreshSelectedDetail()
+    {
         details.Cancel();
         SelectedDetail=null;
-        if(!IsSplit || value is null || company is not Guid current || !Has("View") || !Has("ViewFinancials")) return;
+        if(!ShowInvoiceDetails || Selected is not { } value || company is not Guid current || !Has("View") || !Has("ViewFinancials")) return;
         var version=generation;
         _=details.ScheduleAsync(false,()=>Busy,async ct=>
         {
@@ -411,6 +466,30 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
     }
     [RelayCommand(CanExecute=nameof(CanNew))] private Task NewAsync()=>OpenRecord(null,false);
     [RelayCommand(CanExecute=nameof(CanView))] private Task ViewAsync()=>OpenRecord(Selected,true);
+    private bool CanRowView(SalesRow? row)=>CanBrowse() && row is not null && Rows.Contains(row);
+    private bool CanRowPrintPreview(SalesRow? row)=>row is {Finalized:true,Cancelled:false} && CanRowView(row);
+    private bool CanRowCancelInvoice(SalesRow? row)=>CanRowPrintPreview(row) && Has("CancelInvoice");
+    [RelayCommand(CanExecute=nameof(CanRowView))]
+    private Task RowViewAsync(SalesRow? row)
+    {
+        if(!CanRowView(row)) return Task.CompletedTask;
+        Selected=row;
+        return ViewAsync();
+    }
+    [RelayCommand(CanExecute=nameof(CanRowPrintPreview))]
+    private Task RowPrintPreviewAsync(SalesRow? row)
+    {
+        if(!CanRowPrintPreview(row)) return Task.CompletedTask;
+        Selected=row;
+        return PrintPreviewAsync();
+    }
+    [RelayCommand(CanExecute=nameof(CanRowCancelInvoice))]
+    private Task RowCancelInvoiceAsync(SalesRow? row)
+    {
+        if(!CanRowCancelInvoice(row)) return Task.CompletedTask;
+        Selected=row;
+        return CancelInvoiceAsync();
+    }
     [RelayCommand(CanExecute=nameof(CanEdit))] private Task EditAsync()=>OpenRecord(Selected,false);
     [RelayCommand(CanExecute=nameof(CanPrintPreview))]
     private async Task PrintPreviewAsync()

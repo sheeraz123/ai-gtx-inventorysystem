@@ -76,7 +76,7 @@ public partial class AuthenticationView : UserControl
     }
 
     private static SolidColorBrush Paint(string value)=>new((Color)ColorConverter.ConvertFromString(value));
-    private static Brush Contrast(Color color)
+    internal static Brush Contrast(Color color)
     {
         static double Linear(byte channel)
         {

@@ -24,7 +24,7 @@
       IsEditable="{Binding IsSearchable,Mode=OneWay}" IsTextSearchEnabled="False" StaysOpenOnEdit="True" TextBoxBase.TextChanged="StateSearchChanged"
       ToolTip="Search starts after three trimmed characters where typing is available"
       SelectedValue="{Binding Value,UpdateSourceTrigger=PropertyChanged}" MinHeight="30" AutomationProperties.Name="{Binding Label}">
-     <ComboBox.Style><Style TargetType="ComboBox"><Setter Property="Visibility" Value="Collapsed"/>
+     <ComboBox.Style><Style TargetType="ComboBox" BasedOn="{StaticResource BillingComboBox}"><Setter Property="Visibility" Value="Collapsed"/>
       <Style.Triggers><DataTrigger Binding="{Binding IsChoice}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
      </Style></ComboBox.Style>
     </ComboBox>
@@ -82,13 +82,13 @@
       <WrapPanel>
        <Button Content="{DynamicResource Display.Common.Edit}" Command="{Binding EditViewedCommand}" Visibility="{Binding ViewOnly,Converter={StaticResource Visible}}" Padding="8,5" Margin="0,0,6,0"/>
        <Button Content="{DynamicResource Display.Common.Save}" Command="{Binding SaveCommand}" Padding="12,5" Margin="0,0,6,0">
-        <Button.Style><Style TargetType="Button"><Style.Triggers>
+        <Button.Style><Style TargetType="Button" BasedOn="{StaticResource BillingButton}"><Style.Triggers>
          <DataTrigger Binding="{Binding ViewOnly}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
          <DataTrigger Binding="{Binding SelectedItem.IsPresentation,ElementName=EditorTabs}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
         </Style.Triggers></Style></Button.Style>
        </Button>
        <Button Click="CancelEditor" Padding="8,5">
-        <Button.Style><Style TargetType="Button"><Setter Property="Content" Value="{DynamicResource Display.Common.Cancel}"/><Style.Triggers>
+        <Button.Style><Style TargetType="Button" BasedOn="{StaticResource BillingButton}"><Setter Property="Content" Value="{DynamicResource Display.Common.Cancel}"/><Style.Triggers>
          <DataTrigger Binding="{Binding ViewOnly}" Value="True"><Setter Property="Content" Value="{DynamicResource Display.Common.Close}"/></DataTrigger>
         </Style.Triggers></Style></Button.Style>
        </Button>

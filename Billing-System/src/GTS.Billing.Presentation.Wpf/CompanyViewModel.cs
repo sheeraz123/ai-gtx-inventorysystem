@@ -101,6 +101,7 @@ public sealed class CompanyViewModel : ObservableObject
     private string currentCompany="No company selected";
     private CompanyDetails? currentDetails;
     public string CurrentCompany {get=>currentCompany;private set=>SetProperty(ref currentCompany,value);}
+    public string CurrentCompanyName=>currentDetails?.Draft.LegalName??"No company selected";
     private Guid? currentCompanyId;
     public Guid? CurrentCompanyId {get=>currentCompanyId;private set=>SetProperty(ref currentCompanyId,value);}
     public void RefreshDisplay()
@@ -112,6 +113,7 @@ public sealed class CompanyViewModel : ObservableObject
             "Name and code"=>company.LegalName+" ("+company.Code+")",
             _=>company.LegalName
         });
+        OnPropertyChanged(nameof(CurrentCompanyName));
     }
     private bool busy;
     public bool Busy {get=>busy;private set {SetProperty(ref busy,value);OnPropertyChanged(nameof(CanEdit));NotifyCommands();}}

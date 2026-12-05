@@ -32,7 +32,7 @@
       SelectedValue="{Binding Text,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" MinHeight="30"
       IsTextSearchEnabled="True" TextSearch.TextPath="Label" AutomationProperties.Name="{Binding Label}"
       Visibility="{Binding IsFixedChoice,Converter={StaticResource Visible}}">
-     <ComboBox.Style><Style TargetType="ComboBox"><Style.Triggers><DataTrigger Binding="{Binding ReadOnly}" Value="True">
+     <ComboBox.Style><Style TargetType="ComboBox" BasedOn="{StaticResource BillingComboBox}"><Style.Triggers><DataTrigger Binding="{Binding ReadOnly}" Value="True">
       <Setter Property="IsEnabled" Value="False"/>
      </DataTrigger></Style.Triggers></Style></ComboBox.Style>
     </ComboBox>
@@ -99,9 +99,9 @@
     <DataGrid ItemsSource="{Binding Customers}" SelectedItem="{Binding Selected}" AutoGenerateColumns="False" IsReadOnly="True"
       CanUserAddRows="False" SelectionMode="Single" AutomationProperties.Name="Company-scoped customers" local:SettingsDisplay.GridId="Customers"
       local:MasterGridInteraction.ViewRowCommand="{Binding ViewCommand}">
-     <DataGrid.RowStyle><Style TargetType="DataGridRow"><Style.Triggers>
-      <DataTrigger Binding="{Binding CreditHold}" Value="True"><Setter Property="Background" Value="#FFF0C2"/></DataTrigger>
-      <DataTrigger Binding="{Binding Status}" Value="Blocked"><Setter Property="Background" Value="#FFE1E1"/></DataTrigger>
+     <DataGrid.RowStyle><Style TargetType="DataGridRow" BasedOn="{StaticResource BillingGridRow}"><Style.Triggers>
+      <DataTrigger Binding="{Binding CreditHold}" Value="True"><Setter Property="Background" Value="{DynamicResource Palette.GridCreditHold}"/></DataTrigger>
+      <DataTrigger Binding="{Binding Status}" Value="Blocked"><Setter Property="Background" Value="{DynamicResource Palette.GridBlocked}"/></DataTrigger>
      </Style.Triggers></Style></DataGrid.RowStyle>
      <DataGrid.Columns>
       <DataGridTextColumn Header="Code" local:SettingsDisplay.LabelKey="Customer.Grid.Code" Binding="{Binding Code}"/>
@@ -123,12 +123,12 @@
      <WrapPanel DockPanel.Dock="Bottom" Margin="4,8">
       <Button Content="{DynamicResource Display.Common.Edit}" Command="{Binding EditViewedCommand}" Visibility="{Binding ViewOnly,Converter={StaticResource Visible}}" Padding="12,6"/>
       <Button Content="{DynamicResource Display.Customer.Content.SaveCustomer}" Command="{Binding SaveCommand}" Padding="12,6">
-       <Button.Style><Style TargetType="Button"><Style.Triggers>
+       <Button.Style><Style TargetType="Button" BasedOn="{StaticResource BillingButton}"><Style.Triggers>
         <DataTrigger Binding="{Binding ViewOnly}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
        </Style.Triggers></Style></Button.Style>
       </Button>
       <Button Click="CancelEditor" IsEnabled="{Binding CanCancel}" Padding="12,6" Margin="8,0">
-       <Button.Style><Style TargetType="Button"><Setter Property="Content" Value="{DynamicResource Display.Common.Cancel}"/><Style.Triggers>
+       <Button.Style><Style TargetType="Button" BasedOn="{StaticResource BillingButton}"><Setter Property="Content" Value="{DynamicResource Display.Common.Cancel}"/><Style.Triggers>
         <DataTrigger Binding="{Binding ViewOnly}" Value="True"><Setter Property="Content" Value="{DynamicResource Display.Common.Close}"/></DataTrigger>
        </Style.Triggers></Style></Button.Style>
       </Button>

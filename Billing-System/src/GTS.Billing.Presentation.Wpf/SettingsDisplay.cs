@@ -14,6 +14,7 @@ public sealed class SettingsDisplay
 {
     public static SettingsDisplay Instance { get; }=new();
     public static ResolvedSettings Current { get; private set; }=ResolvedSettings.Empty;
+    internal static bool UsesDarkTheme {get;private set;}
     public event EventHandler<EventArgs>? Changed;
     private readonly List<WeakReference<DataGrid>> grids=[];
     private bool listening;
@@ -56,6 +57,11 @@ public sealed class SettingsDisplay
             app.Resources["Display."+definition.Key]=settings.Text(definition.Key,definition.DefaultText);
         var theme=settings.Get(SettingsRegistry.ShellTheme);
         var dark=theme=="Professional Dark" || theme=="Existing Theme" && settings.Get(SettingsRegistry.Theme)=="Dark";
+        UsesDarkTheme=dark && !SystemParameters.HighContrast;
+        // WPF's application-level switch also themes native calendar and dropdown surfaces.
+#pragma warning disable WPF0001
+        app.ThemeMode=UsesDarkTheme?ThemeMode.Dark:ThemeMode.None;
+#pragma warning restore WPF0001
         Brush Tone(string light,string night)
         {
             var brush=(SolidColorBrush)new BrushConverter().ConvertFromString(dark?night:light)!;
@@ -65,16 +71,23 @@ public sealed class SettingsDisplay
         var accent=(Color)ColorConverter.ConvertFromString(settings.Get(SettingsRegistry.AccentColor));
         var strong=accent;
         while(RelativeLuminance(strong)>.183) strong=Blend(strong,Colors.Black,.12);
-        var heading=Blend(accent,dark?Color.FromRgb(36,50,71):Colors.White,dark?.72:.83);
-        app.Resources["Palette.Canvas"]=dark?Tone("#FFFFFF","#1E293B"):
+        var heading=dark?Color.FromRgb(39,49,61):Blend(accent,Colors.White,.83);
+        app.Resources["Palette.Canvas"]=dark?Tone("#FFFFFF","#161B22"):
             BrushOf(Blend(accent,Colors.White,theme=="Modern Blue & White"?.94:.965));
         app.Resources["Palette.ShellHeader"]=BrushOf(Blend(strong,Colors.Black,dark?.43:.18));
-        app.Resources["Palette.Surface"]=Tone("#FFFFFF","#243247");
-        app.Resources["Palette.Text"]=Tone("#172033","#F1F5F9");
-        app.Resources["Palette.Muted"]=Tone("#475569","#CBD5E1");
-        app.Resources["Palette.GridLine"]=Tone("#CBD5E1","#475569");
-        app.Resources["Palette.Alternate"]=BrushOf(Blend(accent,dark?Color.FromRgb(36,50,71):Colors.White,.92));
+        app.Resources["Palette.Surface"]=Tone("#FFFFFF","#202730");
+        app.Resources["Palette.Text"]=Tone("#172033","#F2F5FA");
+        app.Resources["Palette.Muted"]=Tone("#475569","#B8C6D7");
+        app.Resources["Palette.GridLine"]=Tone("#CBD5E1","#394656");
+        app.Resources["Palette.Alternate"]=dark?Tone("#FFFFFF","#1B222B"):BrushOf(Blend(accent,Colors.White,.92));
+        app.Resources["Palette.Selection"]=dark?BrushOf(Blend(strong,Color.FromRgb(32,39,48),.24)):
+            SystemColors.HighlightBrush;
+        app.Resources["Palette.SelectionText"]=dark?Brushes.White:SystemColors.HighlightTextBrush;
+        app.Resources["Palette.Focus"]=dark?Tone("#375D87","#79B8F2"):BrushOf(strong);
+        app.Resources["Palette.GridCreditHold"]=Tone("#FFF0C2","#413522");
+        app.Resources["Palette.GridBlocked"]=Tone("#FFE1E1","#472B35");
         app.Resources["Palette.InvoiceHeading"]=BrushOf(heading);
+        app.Resources["Palette.PageTitle"]=dark?Brushes.Transparent:BrushOf(heading);
         app.Resources["Palette.InvoiceAccent"]=BrushOf(strong);
         app.Resources["Display.FontFamily"]=new FontFamily(settings.Get(SettingsRegistry.InterfaceFont));
         app.Resources["Display.FontSize"]=13.0*settings.Get(SettingsRegistry.FontScale)/100;
@@ -129,18 +142,16 @@ public sealed class SettingsDisplay
 
     private static void ApplyGrid(DataGrid grid)
     {
-        if(grid.Columns.Count==0) return;
-        var baseline=(GridBaseline?)grid.GetValue(OriginalLayoutProperty);
-        if(baseline is null)
-        {
-            var original=grid.Columns.ToArray();
-            baseline=new(original,original.Select(x=>x.Width).ToArray());
-            grid.SetValue(OriginalLayoutProperty,baseline);
-        }
-        var columns=baseline.Columns;
-        var id=GetGridId(grid);
-        var key=SettingsRegistry.GridLayouts.FirstOrDefault(x=>x.Key=="Grid.Layout."+id);
-        var layout=key is null?GridLayout.Default:Current.Get(key);
+        // Apply the billing styles explicitly. Native theme dictionaries can supply their own
+        // implicit grid styles, especially for grids created after the theme has been loaded.
+        var resources=System.Windows.Application.Current.Resources;
+        if(grid.ReadLocalValue(FrameworkElement.StyleProperty)==DependencyProperty.UnsetValue)
+            grid.Style=(Style)resources["BillingGrid"];
+        if(grid.ReadLocalValue(DataGrid.RowStyleProperty)==DependencyProperty.UnsetValue)
+            grid.RowStyle=(Style)resources["BillingGridRow"];
+        grid.CellStyle=(Style)resources["BillingGridCell"];
+        grid.ColumnHeaderStyle=(Style)resources["BillingGridColumnHeader"];
+        grid.GridLinesVisibility=DataGridGridLinesVisibility.Horizontal;
         var scale=Current.Get(SettingsRegistry.FontScale)/100.0;
         grid.RowHeight=(Current.Get(SettingsRegistry.RowDensity)=="Compact"?25:32)*scale;
         grid.SetResourceReference(Control.ForegroundProperty,"Palette.Text");
@@ -152,6 +163,18 @@ public sealed class SettingsDisplay
         if(grid.AlternationCount==2) grid.SetResourceReference(DataGrid.AlternatingRowBackgroundProperty,"Palette.Alternate");
         else grid.ClearValue(DataGrid.AlternatingRowBackgroundProperty);
 
+        if(grid.Columns.Count==0) return;
+        var baseline=(GridBaseline?)grid.GetValue(OriginalLayoutProperty);
+        if(baseline is null || !grid.Columns.SequenceEqual(baseline.Columns))
+        {
+            var original=grid.Columns.ToArray();
+            baseline=new(original,original.Select(x=>x.Width).ToArray());
+            grid.SetValue(OriginalLayoutProperty,baseline);
+        }
+        var columns=baseline.Columns;
+        var id=GetGridId(grid);
+        var key=SettingsRegistry.GridLayouts.FirstOrDefault(x=>x.Key=="Grid.Layout."+id);
+        var layout=key is null?GridLayout.Default:Current.Get(key);
         for(var index=0;index<columns.Length;index++)
         {
             var column=columns[index];
@@ -192,7 +215,20 @@ public sealed class SettingsDisplay
         var ordered=layout.Columns.Select(x=>Index(x.Key,columns.Length)).Where(x=>x>=0)
             .Concat(Enumerable.Range(0,columns.Length)).Distinct().ToArray();
         for(var i=0;i<ordered.Length;i++) columns[ordered[i]].DisplayIndex=i;
+        FillGridWidth(grid,columns,layout);
         ApplySort(grid,columns,layout);
+    }
+
+    private static void FillGridWidth(DataGrid grid,DataGridColumn[] columns,GridLayout layout)
+    {
+        if(!grid.IsReadOnly || layout.Columns.Any(column=>column.Width.HasValue)) return;
+        var visible=columns.Where(column=>column.Visibility==Visibility.Visible).ToArray();
+        if(visible.Length==0 || visible.Any(column=>!column.Width.IsAbsolute)) return;
+        var stretch=visible.OfType<DataGridTextColumn>().FirstOrDefault(column=>
+            PropertyName(column) is "Customer" or "CustomerName" or "LegalName" or "Name" or "Description");
+        if(stretch is null) return;
+        stretch.MinWidth=Math.Max(stretch.MinWidth,stretch.Width.Value);
+        stretch.Width=new DataGridLength(1,DataGridLengthUnitType.Star);
     }
 
     private static string? PropertyName(DataGridColumn column)

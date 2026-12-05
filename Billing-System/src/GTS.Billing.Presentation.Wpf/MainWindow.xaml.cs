@@ -26,6 +26,7 @@ public partial class MainWindow : Window
         {
             await authentication.Lifetime.RunAsync(async ct=>loginPresentation=await store.ReadLoginAsync(ct),lifetime.Token);
             AuthenticationPanel.ApplyLoginPresentation(loginPresentation);
+            ApplyShellLoginColors();
         }
         catch(Exception error) when(error is IOException or InvalidOperationException or System.Data.Common.DbException or OperationCanceledException)
         {
@@ -46,6 +47,7 @@ public partial class MainWindow : Window
     {
         SettingsDisplay.Instance.Apply(ResolvedSettings.Empty);
         InitializeComponent();
+        ApplyShellLoginColors();
         DataContext = viewModel;
         CustomerLedgerPanel.Configure(customerLedger,lifetime.Token);
         if(importWorkspace is not null && importPreview is not null && importExecution is not null &&
@@ -256,7 +258,7 @@ public partial class MainWindow : Window
             };
             companies.SessionExpired += async () => await authentication.CheckSessionAsync(lifetime.Token);
             CurrentCompanyIndicator.SetBinding(System.Windows.Controls.TextBlock.TextProperty,
-                new System.Windows.Data.Binding(nameof(CompanyViewModel.CurrentCompany)) { Source = companies });
+                new System.Windows.Data.Binding(nameof(CompanyViewModel.CurrentCompanyName)) { Source = companies });
             authentication.PropertyChanged += (_, e) =>
             {
                 if (e.PropertyName != nameof(AuthenticationViewModel.Page)) return;
@@ -441,7 +443,6 @@ public partial class MainWindow : Window
         }
         var signedIn = authentication.Page == AuthenticationPage.Shell && !authentication.Lifetime.IsStopping;
         if(!signedIn || authentication.Busy) AccountMenu.IsSubmenuOpen=false;
-        SignInNotice.Text=signedIn && authentication.Message==loginPresentation.Get("Success")?authentication.Message:"";
         BillingShell.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
         BillingShell.IsEnabled = !authentication.Busy;
         AuthenticationPanel.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
@@ -461,7 +462,7 @@ public partial class MainWindow : Window
             return;
 
         popup.SetCurrentValue(System.Windows.Controls.Primitives.Popup.PlacementProperty,
-            DockPanel.GetDock(NavigationHost) switch
+            (ReferenceEquals(item,AccountMenu)?Dock.Top:DockPanel.GetDock(NavigationHost)) switch
             {
                 Dock.Left => System.Windows.Controls.Primitives.PlacementMode.Right,
                 Dock.Right => System.Windows.Controls.Primitives.PlacementMode.Left,
@@ -473,6 +474,11 @@ public partial class MainWindow : Window
     {
         var position=SettingsDisplay.Current.Get(SettingsRegistry.NavigationPosition);
         var dock=position switch {"LEFT_NAVIGATION"=>Dock.Left,"RIGHT_NAVIGATION"=>Dock.Right,_=>Dock.Top};
+        var top=dock==Dock.Top;
+        NavigationHost.SetResourceReference(Border.BackgroundProperty,top?"Shell.LoginHeader":"Palette.Surface");
+        NavigationHost.BorderThickness=top?new Thickness(0):new Thickness(0,0,0,1);
+        NavigationHost.Padding=top?new Thickness(4,0,4,3):new Thickness(12,4,12,4);
+        NavigationMenu.SetResourceReference(Control.ForegroundProperty,top?"Shell.LoginHeaderText":"Palette.Text");
         DockPanel.SetDock(NavigationHost,dock);
         NavigationHost.Width=dock switch
         {
@@ -485,10 +491,22 @@ public partial class MainWindow : Window
         CustomerLedgerPanel.ShowWorkspaceMenu(dock==Dock.Left && LeftNavigationScroll.Visibility!=Visibility.Visible);
         NavigationMenu.Visibility=dock==Dock.Left?Visibility.Collapsed:Visibility.Visible;
         ToggleNavigation.Content="Hide navigation";
-        var panel=new FrameworkElementFactory(typeof(StackPanel));
-        panel.SetValue(StackPanel.OrientationProperty,dock==Dock.Top?Orientation.Horizontal:Orientation.Vertical);
+        var panel=new FrameworkElementFactory(top?typeof(WrapPanel):typeof(StackPanel));
         NavigationMenu.ItemsPanel=new ItemsPanelTemplate(panel);
         QueueLeftNavigationRefresh();
+    }
+
+    private void ApplyShellLoginColors()
+    {
+        SetColors("Shell.LoginHeader","Primary",SystemColors.ControlBrush,SystemColors.ControlTextBrush);
+        SetColors("Shell.LoginHighlight","Secondary",SystemColors.HighlightBrush,SystemColors.HighlightTextBrush);
+
+        void SetColors(string key,string loginKey,System.Windows.Media.Brush systemFill,System.Windows.Media.Brush systemText)
+        {
+            var color=(System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(loginPresentation.Get(loginKey));
+            Resources[key]=SystemParameters.HighContrast?systemFill:new System.Windows.Media.SolidColorBrush(color);
+            Resources[key+"Text"]=SystemParameters.HighContrast?systemText:AuthenticationView.Contrast(color);
+        }
     }
 
     private void ToggleLeftNavigationClicked(object sender,RoutedEventArgs e)
@@ -519,7 +537,7 @@ public partial class MainWindow : Window
         {
             foreach(var destination in CustomerLedgerPanel.Destinations().Where(item=>item.Section.Visibility==Visibility.Visible))
             {
-                var item=new MenuItem {Header=destination.Caption,IsCheckable=true,
+                var item=new MenuItem {Header=destination.Caption,IsCheckable=true,Style=(Style)Resources["ShellMenuItem"],
                     IsChecked=model.SelectedModule==module && CustomerLedgerPanel.SelectedSection==destination.Action};
                 item.Click+=(_,_) =>
                 {
@@ -531,7 +549,7 @@ public partial class MainWindow : Window
             }
             if(CustomerLedgerPanel.OpenFinancialYearClosing is not null)
             {
-                var closing=new MenuItem {Header="Financial Year Closing"};
+                var closing=new MenuItem {Header="Financial Year Closing",Style=(Style)Resources["ShellMenuItem"]};
                 closing.Click+=(_,_)=>CustomerLedgerPanel.OpenFinancialYearClosing?.Invoke();
                 CustomerLedgerMenuHeader.Items.Add(closing);
             }

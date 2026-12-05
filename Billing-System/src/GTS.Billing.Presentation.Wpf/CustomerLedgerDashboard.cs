@@ -103,6 +103,7 @@ public partial class CustomerLedgerView
         heading.Children.Add(dashboardActivityState);
         dashboardActivity = new DataGrid { AutoGenerateColumns = false, IsReadOnly = true, CanUserAddRows = false,
             CanUserSortColumns = false, EnableColumnVirtualization = true, EnableRowVirtualization = true };
+        dashboardActivity.SetResourceReference(StyleProperty,"BillingGrid");
         AutomationProperties.SetName(dashboardActivity, "Recent ledger movements");
         VirtualizingPanel.SetVirtualizationMode(dashboardActivity, VirtualizationMode.Recycling);
         ScrollViewer.SetCanContentScroll(dashboardActivity, true);
@@ -113,7 +114,9 @@ public partial class CustomerLedgerView
             ("Official reference",nameof(DashboardActivityRow.Reference),145), ("Effective date",nameof(DashboardActivityRow.Effective),105),
             ("Posted (UTC)",nameof(DashboardActivityRow.Posted),160), ("Debit",nameof(DashboardActivityRow.Debit),105),
             ("Credit",nameof(DashboardActivityRow.Credit),105) })
-            dashboardActivity.Columns.Add(new DataGridTextColumn { Header = label, Binding = new Binding(field), Width = width, MinWidth = 80 });
+            dashboardActivity.Columns.Add(new DataGridTextColumn { Header = label, Binding = new Binding(field),
+                Width = field == nameof(DashboardActivityRow.Customer) ? new DataGridLength(1, DataGridLengthUnitType.Star) : new DataGridLength(width),
+                MinWidth = field == nameof(DashboardActivityRow.Customer) ? width : 80 });
         Grid.SetRow(dashboardActivity, 1);
         activityRegion.Children.Add(dashboardActivity);
         ClearDashboard();

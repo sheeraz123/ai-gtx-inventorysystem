@@ -3,13 +3,8 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:local="clr-namespace:GTS.Billing.Presentation.Wpf">
  <UserControl.Resources>
-  <Style TargetType="DataGrid">
+  <Style TargetType="DataGrid" BasedOn="{StaticResource BillingGrid}">
    <Setter Property="MinRowHeight" Value="25"/>
-   <Setter Property="BorderBrush" Value="{DynamicResource Palette.GridLine}"/>
-   <Setter Property="BorderThickness" Value="1"/>
-   <Setter Property="Background" Value="{DynamicResource Palette.Surface}"/>
-   <Setter Property="AlternatingRowBackground" Value="{DynamicResource Palette.Alternate}"/>
-   <Setter Property="AlternationCount" Value="2"/>
    <Setter Property="EnableRowVirtualization" Value="True"/>
    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto"/>
    <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
@@ -399,7 +394,8 @@
      <DataGrid x:Name="ReceiptPayments" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
       CellEditEnding="ReceiptPaymentEditEnding">
       <DataGrid.Columns>
-       <DataGridComboBoxColumn Header="Payment mode" SelectedItemBinding="{Binding Mode}" x:Name="ReceiptModeColumn"/>
+       <DataGridComboBoxColumn Header="Payment mode" SelectedItemBinding="{Binding Mode}" x:Name="ReceiptModeColumn"
+          ElementStyle="{StaticResource BillingGridComboBoxDisplay}" EditingElementStyle="{StaticResource BillingComboBox}"/>
        <DataGridTextColumn Header="Amount (₹)" Binding="{Binding Amount}"/>
        <DataGridTextColumn Header="Effective date (yyyy-MM-dd)" Binding="{Binding EffectiveDate}"/>
        <DataGridTextColumn Header="Instrument reference" Binding="{Binding Reference}"/>
