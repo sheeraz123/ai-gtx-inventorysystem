@@ -2,7 +2,8 @@ namespace GTS.Billing.Application;
 
 public sealed record RefundCorrectionCommand(Guid PaymentId,int Version,Guid OperationId,string Kind,DateOnly EffectiveDate,
     long AmountMinor,string Reason,string Evidence,string? Confirmation=null);
-public sealed record RefundChequeFilter(string Account="",string Number="",string Refund="",string Status="");
+public sealed record RefundChequeFilter(string Account="",string Number="",string Refund="",string Status="",
+    DateOnly? From=null,DateOnly? To=null);
 public sealed record RefundPaymentStatus(Guid Id,Guid DraftId,Guid CustomerId,string Customer,string RefundNumber,string Mode,
     string Account,string Number,DateOnly? ChequeDate,DateOnly PlannedDate,DateOnly? RecognizedDate,long AmountMinor,int Version,
     string Status,long EffectiveMinor,long ReversedMinor,long PendingMinor,long FutureMinor,long ReleasedMinor,long EncumberedMinor)

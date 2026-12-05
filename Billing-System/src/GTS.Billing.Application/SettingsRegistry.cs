@@ -102,6 +102,8 @@ public static partial class SettingsRegistry
     private const string BankEdit="Settings.BankEdit";
     private const string PrintEdit="Settings.PrintEdit";
     private const string BusinessEdit="Settings.BusinessDefaultsEdit";
+    public static readonly SettingKey<int> LedgerDownloadDays=Number("Receipts.LedgerDownloadDays",Receipts,
+        "Default ledger download range (days)",60,1,3660,Company,BusinessEdit);
     public static readonly SettingKey<string> ReceiptAllocationMethod=Choice("Receipts.AllocationMethod",Receipts,
         "Default allocation method","FIFO",Company,["FIFO","Manual"],BusinessEdit);
     public static readonly SettingKey<bool> ReceiptManual=Flag("Receipts.Manual",Receipts,"Allow manual allocation",true,Company,BusinessEdit);
@@ -238,7 +240,7 @@ public static partial class SettingsRegistry
     private static readonly SettingDefinition[] Core=
     [
         AppTitle,Subtitle,WindowTitle,HomeHeading,Welcome,CompanyDisplay,LandingPage,DateFormat,TimeFormat,NumberFormat,CurrencyFormat,Language,
-        Theme,Density,FontScale,SearchDebounce,PageSize,AlternateRows,RowDensity,InvoiceTagline,PrintedCompanyName,ShowBank,ShowIfsc,
+        Theme,Density,FontScale,SearchDebounce,PageSize,AlternateRows,RowDensity,LedgerDownloadDays,InvoiceTagline,PrintedCompanyName,ShowBank,ShowIfsc,
         ShowBranch,ShowAccountHolder,ShowAccountNumber,ShowPaymentInstructions,InvoiceDateFormat,InvoiceQuantity,InvoiceRate,InvoiceAmount,InvoiceCurrency,Thousands,
         CustomerSelection,BillingAddress,ShippingAddress,PaymentTerms,InvoicePaymentModes,CreditDays,CreditWarning,InactiveWarning,RequirePo,InvoiceRemarks,FooterNotes,
         ProductType,QuantityPlaces,ProductRatePlaces,ProductSearch,ProductSku,ProductBarcode,ProductHsn,ProductDescription,ProductImage,ProductUnit,

@@ -66,6 +66,14 @@ public partial class SalesInvoiceView : UserControl
             }
             InvoiceGrid.Columns.Add(column);
         }
+        // Give spare grid width to the customer name instead of leaving a blank area after the last column.
+        var stretchColumn=InvoiceGrid.Columns.FirstOrDefault(column=>column.SortMemberPath=="Customer")
+            ??InvoiceGrid.Columns.LastOrDefault();
+        if(stretchColumn is not null)
+        {
+            stretchColumn.MinWidth=stretchColumn.Width.Value;
+            stretchColumn.Width=new DataGridLength(1,DataGridLengthUnitType.Star);
+        }
     }
 
     private void SortInvoices(object sender,DataGridSortingEventArgs e)

@@ -92,7 +92,7 @@ public partial class CustomerLedgerView
         if(Request(CustomerLedgerAction.RefundCheques,customerRequired:false) is not {} request) return;
         var status=RefundChequeStatus.SelectedItem as string;
         var result=await ExecuteAsync(request with {RefundChequeFilter=new(RefundChequeAccount.Text,RefundChequeNumber.Text,
-            RefundChequeRefund.Text,status=="All"?"":status??"")},write:true);
+            RefundChequeRefund.Text,status=="All"?"":status??"",DateValue(RefundChequeFrom),DateValue(RefundChequeTo))},write:true);
         if(result is null) return;
         Show(result);
         RefundChequeGrid.ItemsSource=result.RefundCheques;

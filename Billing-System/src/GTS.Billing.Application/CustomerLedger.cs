@@ -14,7 +14,7 @@ public enum CustomerLedgerAction { Options, Search, Statement, History, PostOpen
     AdjustmentReversalList, AdjustmentReversalDetails, AdjustmentReversalHistory, SaveAdjustmentReversal,
     SubmitAdjustmentReversal, ApproveAdjustmentReversal, ReapproveAdjustmentReversal, RejectAdjustmentReversal,
     CancelAdjustmentReversal, PostAdjustmentReversal, FinancialHistory, FinancialHistoryDetails, ExportFinancialHistory,
-    ExportFinancialHistoryEvents, PreviewFinancialDocument, PrintFinancialDocument, PrepareFinancialShare, Outstanding, OutstandingOutput, Dashboard }
+    ExportFinancialHistoryEvents, PreviewFinancialDocument, PrintFinancialDocument, PrepareFinancialShare, Outstanding, OutstandingOutput, Dashboard, DownloadCheques }
 
 public sealed record ReceiptDraftPayment(string Mode,decimal Amount,DateOnly EffectiveDate,
     string Reference="",string Account="",string ChequeNumber="",DateOnly? ChequeDate=null,string Notes="");

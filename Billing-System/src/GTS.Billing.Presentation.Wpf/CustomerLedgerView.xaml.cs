@@ -225,7 +225,7 @@ public partial class CustomerLedgerView : UserControl
         Cutoff.Text=year?.Start?.AddDays(-1).ToString("dd MMM yyyy",CultureInfo.CurrentCulture)??"";
         var today=DateOnly.FromDateTime(DateTime.Today);
         var asOf=year?.Start<=today && year.End>=today?today:year?.End;
-        FromDate.SelectedDate=year?.Start?.ToDateTime(TimeOnly.MinValue);
+        FromDate.SelectedDate=null;
         AsOf.SelectedDate=asOf?.ToDateTime(TimeOnly.MinValue);
         ClearOpeningInput();
         ClearResults();
@@ -351,9 +351,8 @@ public partial class CustomerLedgerView : UserControl
     private async void StatementClicked(object sender,RoutedEventArgs e)
     {
         if(Request(CustomerLedgerAction.Statement) is not { } request) return;
-        if(FromDate.SelectedDate is not DateTime from || AsOf.SelectedDate is not DateTime date)
-        {Notice.Text="Select both the From and As of dates.";return;}
-        var result=await ExecuteAsync(request with {From=DateOnly.FromDateTime(from),AsOf=DateOnly.FromDateTime(date)},write:true);
+        var (from,to)=StatementDateRange();
+        var result=await ExecuteAsync(request with {From=from,AsOf=to},write:true);
         if(result is null) return;
         Show(result);
         DisplayLedgerLines(StatementGrid,StatementSource,result.Lines);

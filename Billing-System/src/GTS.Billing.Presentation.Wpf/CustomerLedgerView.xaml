@@ -284,6 +284,7 @@
        <TextBox x:Name="ChequeBankFilter" Width="105" MaxLength="120"/>
        <Button Content="Refresh cheques" Click="RefreshChequesClicked" Margin="6,0" Padding="8,4"
         Style="{StaticResource PrimaryBillingButton}"/>
+       <Button Content="Download cheques" Click="DownloadIncomingChequesClicked" Margin="6,0" Padding="8,4"/>
       </WrapPanel>
      </StackPanel>
      <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
@@ -325,7 +326,10 @@
          <Label Content="Cheque number"/><TextBox x:Name="RefundChequeNumber" Width="115" MaxLength="80"/>
          <Label Content="Refund number"/><TextBox x:Name="RefundChequeRefund" Width="130" MaxLength="120"/>
          <Label Content="Status"/><ComboBox x:Name="RefundChequeStatus" Width="140"/>
+         <Label Content="Cheque date from"/><DatePicker x:Name="RefundChequeFrom" MinWidth="120"/>
+         <Label Content="To"/><DatePicker x:Name="RefundChequeTo" MinWidth="120"/>
          <Button Content="Refresh" Click="RefreshOutgoingCheques" Margin="8,0"/>
+         <Button Content="Download cheques" Click="DownloadOutgoingChequesClicked" Margin="6,0"/>
         </WrapPanel>
        </StackPanel>
        <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
@@ -467,6 +471,7 @@
       <ComboBox x:Name="StatementSource" MinWidth="160" SelectionChanged="FilterLedgerSource"/>
       <Button Content="Refresh statement" Click="StatementClicked" Margin="8,0,0,0" Padding="8,4"
        Style="{StaticResource PrimaryBillingButton}"/>
+      <Button Content="Download statement" Click="DownloadStatementClicked" Margin="6,0" Padding="8,4"/>
      </WrapPanel>
      <UniformGrid DockPanel.Dock="Top" Columns="4" Margin="0,0,0,8">
       <Border Style="{StaticResource LedgerSummaryCard}"><StackPanel>

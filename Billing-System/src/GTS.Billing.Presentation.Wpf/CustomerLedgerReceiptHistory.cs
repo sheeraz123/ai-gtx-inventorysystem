@@ -113,7 +113,8 @@ public partial class CustomerLedgerView
             historyYear.IsChecked==true && Year.SelectedItem is not CustomerLedgerOption)
         {Notice.Text="Choose an as-of date and, if filtering by year, select a financial year.";return null;}
         static string Choice(ComboBox box)=>box.SelectedItem is string s && s!="All"?s:"";
-        return new(date,DateValue(historyFrom),DateValue(historyTo),
+        var (from,to)=LedgerDateRange(DateValue(historyFrom),DateValue(historyTo),date);
+        return new(date,from,to,
             historyYear.IsChecked==true?(Year.SelectedItem as CustomerLedgerOption)?.Id:null,historyNumber.Text,
             Choice(historyMode),historyReference.Text,Choice(historyRecognition),Choice(historyCheque),
             Choice(historyAllocation),Choice(historyReversal),Choice(historySort),page);

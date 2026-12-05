@@ -56,10 +56,13 @@ internal sealed class CustomerChequeStore(BillingDbContext db,Guid company,Guid 
                 i.Payment.Account,i.Payment.ChequeDate,i.Payment.AmountMinor,Status=status,
                 StatusDate=events.Where(x=>x.PaymentId==i.Payment.Id).OrderByDescending(x=>x.Step)
                     .Select(x=>(DateOnly?)x.EffectiveDate).FirstOrDefault()};
-        var rows=await query.Take(200).ToArrayAsync(ct);
+        var download=request.Action==CustomerLedgerAction.DownloadCheques;
+        if(download && (filter.From is null || filter.To is null)) return Invalid("Select a cheque download date range.");
+        var rows=await query.Take(download?10001:200).ToArrayAsync(ct);
+        if(rows.Length>10000) return Invalid("More than 10,000 cheques match. Choose a shorter download date range.");
         if(rows.Any(x=>x.ChequeDate is null))
             return Invalid("A posted cheque is missing its cheque date. Review the receipt details.");
-        return new(CompanyOutcome.Success,rows.Length==200?"Showing up to 200 cheques. Refine the filters for more specific results.":null,
+        return new(CompanyOutcome.Success,!download && rows.Length==200?"Showing up to 200 cheques. Refine the filters for more specific results.":null,
             Cheques:rows.Select(x=>new ChequeRow(x.Id,x.CustomerName,x.Number,x.Cheque,x.Account,x.ChequeDate!.Value,
                 x.AmountMinor/100m,x.Status,x.StatusDate)).ToArray());
     }

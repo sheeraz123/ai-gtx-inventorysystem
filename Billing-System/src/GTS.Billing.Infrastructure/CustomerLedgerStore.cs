@@ -104,7 +104,7 @@ public sealed class CustomerLedgerStore(DevelopmentDatabase database) : ICustome
                     CanReceipt("ViewHistory") && CanReceipt("ViewPosted") && CanReceipt("Export"),
                 CustomerLedgerAction.PrintReceipt=>CanReceipt("ViewHistory") && CanReceipt("ViewPosted") && CanReceipt("Print"),
                 CustomerLedgerAction.PrepareReceiptShare=>CanReceipt("ViewHistory") && CanReceipt("ViewPosted") && CanReceipt("Share"),
-                CustomerLedgerAction.Cheques=>CanCheque("View"),
+                CustomerLedgerAction.Cheques or CustomerLedgerAction.DownloadCheques=>CanCheque("View"),
                 CustomerLedgerAction.ChequeHistory=>CanCheque("View") && CanCheque("ViewHistory"),
                 CustomerLedgerAction.RecordChequeEvent=>CanCheque("View") && request.Cheque is { } command &&
                     CustomerChequeStore.Permission(command.Kind) is { } permission && CanCheque(permission),
@@ -185,7 +185,8 @@ public sealed class CustomerLedgerStore(DevelopmentDatabase database) : ICustome
             if(request.Action==CustomerLedgerAction.PreviewChequeReturn)
                 return request.Cheque is {Kind:"Returned"} proposed
                     ?await cheques.PreviewReturnAsync(proposed,ct):Invalid("Select a cheque to return.");
-            if(request.Action==CustomerLedgerAction.Cheques) return await cheques.ListAsync(request,ct);
+            if(request.Action is CustomerLedgerAction.Cheques or CustomerLedgerAction.DownloadCheques)
+                return await cheques.ListAsync(request,ct);
             if(request.Action==CustomerLedgerAction.ChequeHistory) return await cheques.HistoryAsync(request.ChequePaymentId,ct);
             if(request.Action==CustomerLedgerAction.RecordChequeEvent)
             {

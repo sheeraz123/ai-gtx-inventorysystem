@@ -66,7 +66,9 @@ public partial class CustomerLedgerView
         Add("Refresh",async ()=>
         {
             if(asOf.SelectedDate is not DateTime date) {Notice.Text="Choose a financial as-of date.";return;}
-            financialFilter=new(DateOnly.FromDateTime(date),Day(from),Day(to),Utc(postedFrom),Utc(postedTo,true),
+            var cutoff=DateOnly.FromDateTime(date);
+            var range=LedgerDateRange(Day(from),Day(to),cutoff);
+            financialFilter=new(cutoff,range.From,range.To,Utc(postedFrom),Utc(postedTo,true),
                 Value(type),number.Text.Trim(),Value(mode),instrument.Text.Trim(),invoice.Text.Trim(),category.Text.Trim(),
                 Value(status),Value(sort),0,int.Parse(Value(size),System.Globalization.CultureInfo.InvariantCulture));
             await LoadFinancialHistoryAsync();

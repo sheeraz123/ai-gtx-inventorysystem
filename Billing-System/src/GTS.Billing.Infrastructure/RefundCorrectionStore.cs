@@ -23,6 +23,8 @@ internal sealed class RefundCorrectionStore(BillingDbContext db,Guid company,Gui
         var account=filter?.Account.Trim().ToUpperInvariant()??"";
         var number=filter?.Number.Trim().ToUpperInvariant()??"";
         var refund=filter?.Refund.Trim().ToUpperInvariant()??"";
+        var dateFrom=filter?.From;
+        var dateTo=filter?.To;
         var rows=await (from p in db.Set<RefundPaymentLine>()
             join posted in db.Set<CustomerPostedRefund>() on p.DraftId equals posted.DraftId
             join request in db.Set<CustomerRefundDraft>() on p.DraftId equals request.Id
@@ -30,6 +32,7 @@ internal sealed class RefundCorrectionStore(BillingDbContext db,Guid company,Gui
             where p.CompanyId==company && posted.CompanyId==company && request.CompanyId==company && c.CompanyId==company &&
                 (year==null || year==request.FinancialYearId) && (customer==null || customer==c.Id) &&
                 (draft==null || draft==request.Id) && (filter==null || p.Mode=="Cheque") &&
+                (dateFrom==null || p.ChequeDate>=dateFrom) && (dateTo==null || p.ChequeDate<=dateTo) &&
                 (account=="" || p.Account.ToUpper().Contains(account)) &&
                 (number=="" || p.ChequeNumber.ToUpper().Contains(number)) &&
                 (refund=="" || posted.Number.ToUpper().Contains(refund))
@@ -65,8 +68,12 @@ internal sealed class RefundCorrectionStore(BillingDbContext db,Guid company,Gui
     internal async Task<CustomerLedgerResult> RunAsync(CustomerLedgerRequest request,FinancialYear year,CancellationToken ct)
     {
         if(request.Action==CustomerLedgerAction.RefundCheques)
+        {
+            if(request.RefundChequeFilter is { } filter && filter.From>filter.To)
+                return Invalid("Select an ordered outgoing cheque date range.");
             return new(CompanyOutcome.Success,RefundCheques:await StatusesAsync(year.Id,request.CustomerId,null,
                 request.RefundChequeFilter??new(),ct));
+        }
         var input=request.RefundCorrection;
         if(input is null || input.PaymentId==Guid.Empty) return Invalid("Choose a posted refund payment.");
         var line=await (from p in db.Set<RefundPaymentLine>()
