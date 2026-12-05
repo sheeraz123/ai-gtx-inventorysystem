@@ -301,6 +301,8 @@ public sealed partial class CustomerImportView
         ScrollViewer.SetVerticalScrollBarVisibility(fields,ScrollBarVisibility.Disabled);
         body.Children.Add(fields);
         if(Scope is not null) footer.Children.Add(Row(Button("Save CSV template",SaveTemplateAsync)));
+        if(Scope is not null)
+            footer.Children.Add(Button("Save Product Item Master template",SaveProductTemplateAsync));
     }
 
     private Task SaveTemplateAsync()=>RunAsync("Checking template download authorization…",async (ct,version)=>

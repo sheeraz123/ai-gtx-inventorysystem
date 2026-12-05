@@ -42,7 +42,7 @@ public partial class MainWindow : Window
         GTS.Billing.Printing.EnvelopePrintService? envelopePrinter=null,CustomerLedgerService? customerLedger=null,
         CustomerImportWorkspaceService? importWorkspace=null,CustomerImportPreviewService? importPreview=null,
         CustomerImportExecutionService? importExecution=null,CustomerImportHistoryService? importHistory=null,
-        IImportSourceReader? importReader=null)
+        IImportSourceReader? importReader=null,ProductImportExecutor? productImport=null,IApplicationSession? importSession=null)
     {
         SettingsDisplay.Instance.Apply(ResolvedSettings.Empty);
         InitializeComponent();
@@ -51,6 +51,7 @@ public partial class MainWindow : Window
         if(importWorkspace is not null && importPreview is not null && importExecution is not null &&
             importHistory is not null && importReader is not null)
             CustomerImportPanel.Configure(importWorkspace,importPreview,importExecution,importHistory,importReader,lifetime.Token);
+        CustomerImportPanel.ConfigureProductImport(productImport,importSession);
         Guid? requestedImportBatch=null;
         CustomerImportPanel.Navigate=(code,batch)=>
         {

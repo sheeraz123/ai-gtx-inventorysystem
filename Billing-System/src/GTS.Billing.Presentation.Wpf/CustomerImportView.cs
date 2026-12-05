@@ -58,6 +58,9 @@ public sealed partial class CustomerImportView : UserControl
         header.Children.Add(heading);
         var scopeLine=Row(Label("Destination company"),company);
         header.Children.Add(scopeLine);
+        scopeLine.Children.Add(Label("Import module"));
+        scopeLine.Children.Add(importModule);
+        importModule.SelectionChanged+=(_,_)=>{ResetSession();Render();};
         header.Children.Add(progress);
         status.SetResourceReference(BackgroundProperty,"Palette.InvoiceHeading");
         status.Padding=new Thickness(8);
@@ -148,6 +151,14 @@ public sealed partial class CustomerImportView : UserControl
     private void ChangeCompany()
     {
         if(changingCompany) return;
+        if(destination=="customer-import" && IsProductImport)
+        {
+            wizardCompany=Scope?.Company.CompanyId;
+            ResetSession();
+            Say("Choose a product workbook for the selected company.");
+            Render();
+            return;
+        }
         if(destination!="customer-import")
         {
             if(destination=="customer-import-history")
@@ -238,6 +249,8 @@ public sealed partial class CustomerImportView : UserControl
             _=>"Import Customers"
         };
         company.IsEnabled=!busy && !uncertain;
+        importModule.IsEnabled=!busy && !uncertain;
+        importModule.Visibility=destination=="customer-import"?Visibility.Visible:Visibility.Collapsed;
         progress.Text=destination=="customer-import"
             ?string.Join("   ›   ",Stages.Select((title,i)=>i==stage?$"[{i+1}. {title}]":$"{i+1}. {title}")):"";
         if(busy)
@@ -255,6 +268,7 @@ public sealed partial class CustomerImportView : UserControl
             return;
         }
         if(destination=="customer-import-history"){RenderHistory();return;}
+        if(IsProductImport){RenderProductImport();return;}
         if(uncertain){RenderRecovery();return;}
         switch(stage)
         {
@@ -280,6 +294,7 @@ public sealed partial class CustomerImportView : UserControl
     private void ResetSession()
     {
         parsed=null; normalized=null; source=null; path=null; worksheet=null; sourceSystem="";
+        productPreview=null;productResult=null;productReportFolder=null;
         mapping.Clear(); sourceDecisions.Clear(); completed.Clear(); completedBatches.Clear();
         completedByCompany.Clear();
         receipt=null; operation=null; uncertain=false; stage=0;

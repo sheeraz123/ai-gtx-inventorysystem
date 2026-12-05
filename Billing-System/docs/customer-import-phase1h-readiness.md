@@ -90,6 +90,18 @@ Actual XLSX and CSV processing, Mapping through Result, source conflict resoluti
 
 The limit remains **100 selected identities per atomic batch**. Restart recovery requires the original operation ID and cannot reconstruct the workbook session. Closure covers the inspected development deployment and empty-history scenario. Production certification remains outside this checkpoint.
 
+## Product Item Master import status
+
+The prepared `ProductItems` sheet contains 88 distinct GTX item codes. The operator-approved copy assigns all rows to Football Shoe (`FS`), supplies `PCS` for `0079` and `0099`, supplies 12% GST for `0066` and `0075`, and carries the approved 1 April 2022 effective date.
+
+The Import Center now offers Product Item Master alongside Customer Master. It uses company-scoped code or SKU matching, read-only preview and one approval. The transaction stages required masters through the existing catalog logic, isolates rejected products with savepoints and records batch and row audit evidence. The Download Templates workspace offers a Product Item Master CSV template. Product outcomes are persisted in audit records. Product history browsing and report regeneration from those records remain pending.
+
+On 3 December 2026, operation `be5a4325-200f-4605-86f6-d7ef88eccd7b` imported the approved GTX workbook. Preview showed 88 inserts and projected 17 HSN classifications, three units and three GST definitions. The transaction committed 48 inserts and 40 rejections. The rejected PAIR items matched the inactive SHOE unit named Pair. No unit was reactivated. Final GTX counts were 59 products, 14 HSN classifications, five units and four GST definitions. All 48 inserted products have unit and tax links.
+
+The verified pre-import copy is at `.local/product-import-backups/be5a4325200f460586f6d7ef88eccd7b/before-import.db`. Its SHA-256 is `8EA16C5DA478C5E2A7523C2BE3818063C5C411FBEF7B071ADA6CE20D270BC4A0`. The backup and live database both passed integrity and foreign-key checks. Of 93 compared tables, 84 were unchanged. Only product, dependent master and audit tables changed. All 1,232 prior audit rows were preserved. The approved workbook SHA-256 was unchanged.
+
+The four reports are in `C:/Users/User/Documents/ImportReports/ProductItemMaster/GTX/20261203_160435_be5a4325200f460586f6d7ef88eccd7b/`. Success contains 48 rows, Failure contains 40, Master Creation contains 20 distinct references and Summary contains eight metrics. Debug and Release each compiled with zero warnings and errors using previously restored dependencies. Package vulnerability verification was not rerun.
+
 ## Phase 1J — authorized operational import
 
 The operator authorized the GRAFTEX INDIA customer-only import from `Cus_mas1.xlsx` under `LEGACY-CUSTOMER-MASTER`. The workbook SHA-256 is `B6CBA4447D513201F26F50EC666988A1A438795FA2F72D613FA4510C06B9287E`.

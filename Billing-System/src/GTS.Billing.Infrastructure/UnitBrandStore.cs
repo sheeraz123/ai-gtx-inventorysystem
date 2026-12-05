@@ -51,7 +51,7 @@ public sealed class UnitBrandStore(DevelopmentDatabase database) : IUnitBrandSto
         { return new(CompanyOutcome.Unavailable); }
     }
 
-    private static async Task<MeasureResult> Master<T>(BillingDbContext db, MeasureRequest request, Guid company, Guid actor, CancellationToken ct)
+    internal static async Task<MeasureResult> Master<T>(BillingDbContext db, MeasureRequest request, Guid company, Guid actor, CancellationToken ct)
         where T : CompanyRecord, ICatalogMaster, new()
     {
         var records = db.Set<T>().Where(x => x.CompanyId == company);
@@ -145,7 +145,7 @@ public sealed class UnitBrandStore(DevelopmentDatabase database) : IUnitBrandSto
             brand?.Logo, item.CreatedUtc, item.UpdatedUtc);
     }
 
-    private static async Task<MeasureResult> Integrate(BillingDbContext db, MeasureRequest request, Guid company, Guid actor, CancellationToken ct)
+    internal static async Task<MeasureResult> Integrate(BillingDbContext db, MeasureRequest request, Guid company, Guid actor, CancellationToken ct)
     {
         var product = await db.Set<Product>().SingleOrDefaultAsync(x => x.CompanyId == company && x.Id == request.Id, ct);
         if (product is null) return new(CompanyOutcome.NotFound);

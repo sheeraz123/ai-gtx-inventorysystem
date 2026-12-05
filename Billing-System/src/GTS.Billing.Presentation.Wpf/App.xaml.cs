@@ -262,6 +262,7 @@ public partial class App : System.Windows.Application
             builder.Services.AddSingleton(new ShellViewModel(status));
             builder.Services.AddSingleton<MainWindow>();
             builder.Services.AddSingleton<IImportSourceReader,ImportSourceReader>();
+            builder.Services.AddSingleton<ProductImportExecutor>();
             builder.Services.AddSingleton<IImportDestinationReader,CustomerImportDestinationReader>();
             builder.Services.AddSingleton<ICustomerImportExecutor,CustomerImportExecutor>();
             builder.Services.AddSingleton<ICustomerImportHistoryReader,CustomerImportHistoryReader>();
