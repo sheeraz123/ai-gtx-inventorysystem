@@ -50,7 +50,8 @@ public sealed record CustomerLedgerOption(Guid Id,string Label,DateOnly? Start=n
 
 public sealed record CustomerLedgerLine(Guid Id,DateOnly Date,string Customer,string Reference,string Source,
     decimal Debit,decimal Credit,decimal? RunningBalance,DateTime? PostedUtc=null,string? PostedBy=null,
-    DateOnly? Cutoff=null,string? Basis=null,string? Notes=null,Guid? OriginalId=null,bool Reversed=false)
+    DateOnly? Cutoff=null,string? Basis=null,string? Notes=null,Guid? OriginalId=null,bool Reversed=false,
+    string? ChequeNumber=null,string? PaymentMode=null)
 {
     public string BalanceDisplay=>RunningBalance is decimal balance
         ?$"{Math.Abs(balance):N2}"+(balance>0?" Dr":balance<0?" Cr":""):"";

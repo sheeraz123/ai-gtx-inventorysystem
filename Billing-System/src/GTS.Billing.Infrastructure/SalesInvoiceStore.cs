@@ -142,13 +142,17 @@ internal sealed class CompanySalesInvoices(BillingDbContext db,Company company,G
                 .Any(value=>value?.Length>120 || value?.Any(char.IsControl)==true))
             return Reject("Enter single-line transport and order details of up to 120 characters per field.");
         if(draft?.EntryDetails is { } entry && (entry.Intent is { } intent && !Enum.IsDefined(intent) ||
-            entry.PaymentMode is not ("" or "Cash" or "Credit") ||
+            entry.PaymentMode!="" && !SalesInvoicePaymentModes.IsValidName(entry.PaymentMode) ||
             new[]{entry.Tcs,entry.Reversal,entry.Ern}.Any(value=>value?.Length>120 || value?.Any(char.IsControl)==true)))
             return Reject("Review the sale type, payment mode and optional invoice references.");
         if(draft is null || draft.Lines?.Count>250 ||
             new[]{draft.PurchaseOrder,draft.Reference,draft.Terms,draft.Notes,draft.InternalRemarks,draft.PlaceOfSupply}.Any(x=>x.Length>4000))
             return Reject("Enter an invoice date and review the field lengths.");
         var companySettings=await SettingsStore.ReadCompanyAsync(db,company.Id,ct);
+        if(draft.EntryDetails?.PaymentMode is {Length:>0} paymentMode &&
+            !SalesInvoicePaymentModes.Read(companySettings.Get(SettingsRegistry.InvoicePaymentModes)).Contains(paymentMode,StringComparer.Ordinal) &&
+            (row is null || !string.Equals(ReadDraft(row).EntryDetails?.PaymentMode,paymentMode,StringComparison.Ordinal)))
+            return Reject("Select an available payment mode from the company Payment Mode Master.");
         var form=SalesFormConfiguration.From(companySettings);
         var requiredFields=draft.RequiredFields(requireNumbering:request.Action!=SalesAction.Preview);
         if(requiredFields.Count>0) return Reject(requiredFields[0].Message,requiredFields);
@@ -292,7 +296,7 @@ internal sealed class CompanySalesInvoices(BillingDbContext db,Company company,G
 
     private async Task<SalesResult> CustomerAddressesAsync(Guid? customerId,CancellationToken ct)
     {
-        var customer=await Customers.Where(x=>x.Id==customerId).Select(x=>new {x.Id,x.Version,x.LegalName,x.Gstin}).SingleOrDefaultAsync(ct);
+        var customer=await Customers.Where(x=>x.Id==customerId).Select(x=>new {x.Id,x.Version,x.LegalName,x.Gstin,x.Pan}).SingleOrDefaultAsync(ct);
         if(customer is null) return new(CompanyOutcome.NotFound);
         var addresses=await db.Set<CustomerAddress>().AsNoTracking().Where(x=>x.CompanyId==company.Id &&
             x.CustomerId==customer.Id && x.IsActive).OrderBy(x=>x.Label).Select(x=>new CustomerAddressDraft
@@ -302,7 +306,7 @@ internal sealed class CompanySalesInvoices(BillingDbContext db,Company company,G
                 City=x.City,District=x.District,StateName=x.StateName,StateCode=x.StateCode,PostalCode=x.PostalCode,
                 Country=x.Country,Mobile=x.Mobile,Email=x.Email,IsDefaultBilling=x.IsDefaultBilling,IsDefaultShipping=x.IsDefaultShipping
             }).ToArrayAsync(ct);
-        return new(CompanyOutcome.Success,company.Id,CustomerAddresses:new(customer.Id,customer.Version,customer.LegalName,customer.Gstin,addresses));
+        return new(CompanyOutcome.Success,company.Id,CustomerAddresses:new(customer.Id,customer.Version,customer.LegalName,customer.Gstin,addresses,customer.Pan));
     }
 
     private async Task<SalesResult> List(SalesRequest request,CancellationToken ct)
@@ -420,7 +424,8 @@ internal sealed class CompanySalesInvoices(BillingDbContext db,Company company,G
         var form=SalesFormConfiguration.From(entrySettings);
         return new(CompanyOutcome.Success,company.Id,Options:new(years,series,registrations,customers,billing,shipping,products,
             units,company.LegalName,await TaxChoicesAsync(ct),canFillMrp,canLinkTax,variantChoices,
-            graftex?form.ApplyGraftexDefaults():form,username,entrySettings.Get(SalesFormConfiguration.EntryLayout),graftex));
+            graftex?form.ApplyGraftexDefaults():form,username,entrySettings.Get(SalesFormConfiguration.EntryLayout),graftex,
+            SalesInvoicePaymentModes.Read(entrySettings.Get(SettingsRegistry.InvoicePaymentModes))));
     }
 
     private string? PreviewNumber(string code,string prefix,string suffix,string separator,int padding,string? year,long sequence)
@@ -448,10 +453,14 @@ internal sealed class CompanySalesInvoices(BillingDbContext db,Company company,G
             where assignment.CompanyId==company.Id && classification.CompanyId==company.Id && rate.CompanyId==company.Id && assignment.Active
             orderby classification.Code,assignment.Context,assignment.From
             select new {assignment.Id,assignment.ClassificationId,classification.Type,classification.Code,assignment.Context,
-                rate.Total,assignment.From,assignment.To,RateFrom=rate.From,RateTo=rate.To,Selectable=classification.Active && rate.Active})
+                classification.Description,RateId=rate.Id,RateCode=rate.Code,rate.Total,rate.Treatment,
+                rate.Cgst,rate.Sgst,rate.Igst,rate.Utgst,rate.Cess,assignment.From,assignment.To,
+                RateFrom=rate.From,RateTo=rate.To,Selectable=classification.Active && rate.Active})
             .ToArrayAsync(ct);
         return rows.Select(x=>new SalesTaxChoice(x.Id,x.ClassificationId,x.Type,x.Code,x.Context,x.Total,
-            x.From>x.RateFrom?x.From:x.RateFrom,x.To is null || x.RateTo<x.To?x.RateTo:x.To,x.Selectable)).ToArray();
+            x.From>x.RateFrom?x.From:x.RateFrom,x.To is null || x.RateTo<x.To?x.RateTo:x.To,x.Selectable,
+            new TaxSnapshot(x.ClassificationId,x.Type,x.Code,x.Description,x.Id,x.RateId,x.RateCode,x.RateFrom,
+                x.Treatment,x.Total,x.Cgst,x.Sgst,x.Igst,x.Utgst,x.Cess,x.From,x.Context))).ToArray();
     }
 
     private async Task<SalesResult> StageProductCompletionsAsync(SalesDraft draft,IReadOnlyList<SalesProductCompletion> completions,CancellationToken ct)
@@ -528,7 +537,10 @@ internal sealed class CompanySalesInvoices(BillingDbContext db,Company company,G
             errors.Add(new(nameof(draft.SeriesId),"Choose an active tax invoice series for this year and registration."));
         if(draft.CustomerId.HasValue && !await Customers.AnyAsync(x=>x.Id==draft.CustomerId && x.Status=="Active",ct))
             errors.Add(new(nameof(draft.CustomerId),"Choose an active customer in this company."));
-        foreach(var (id,type) in new[]{(draft.BillingAddressId,"Billing"),(draft.ShippingAddressId,"Shipping")})
+        var sameAddress=draft.EntryDetails?.ShippingSameAsBilling==true;
+        if(sameAddress && draft.ShippingAddressId!=draft.BillingAddressId)
+            errors.Add(new(nameof(draft.ShippingAddressId),"Shipping must use the selected billing address."));
+        foreach(var (id,type) in new[]{(draft.BillingAddressId,"Billing"),(sameAddress?null:draft.ShippingAddressId,"Shipping")})
             if(id.HasValue && !await db.Set<CustomerAddress>().AnyAsync(x=>x.Id==id && x.CompanyId==company.Id &&
                 x.CustomerId==draft.CustomerId && x.IsActive && (x.AddressType==type || x.AddressType=="Both"),ct))
                 errors.Add(new(type=="Billing"?nameof(draft.BillingAddressId):nameof(draft.ShippingAddressId),"Choose an active address belonging to the selected customer."));
@@ -557,7 +569,8 @@ internal sealed class CompanySalesInvoices(BillingDbContext db,Company company,G
             draft.Lines is not {Count:>0}) return Invalid("Choose a supplier registration, customer and at least one product.");
         var customer=await Customers.SingleAsync(x=>x.Id==draft.CustomerId,ct);
         var customerResult=await CustomerStore.Snapshot(db,customer,new(company.Id,company.Code,company.LegalName),
-            new(draft.BillingAddressId,draft.ShippingAddressId,IncludeContactDetails:true,IncludeAadhaarSuffix:true),ct);
+            new(draft.BillingAddressId,draft.ShippingAddressId,IncludeContactDetails:true,IncludeAadhaarSuffix:true,
+                ShippingSameAsBilling:draft.EntryDetails?.ShippingSameAsBilling==true),ct);
         if(customerResult.Snapshot is not {} buyer) return FieldError(nameof(draft.CustomerId),customerResult.Detail?.Eligibility?.MissingOrBlockingDetails.FirstOrDefault()??"Review customer eligibility and billing/shipping addresses.");
         if(buyer.PurchaseOrderRequired && string.IsNullOrWhiteSpace(draft.PurchaseOrder)) return FieldError(nameof(draft.PurchaseOrder),"Enter the purchase order required by this customer.");
         if(buyer.Currency!="INR" || buyer.BillTo.Country!="IN" || buyer.ShipTo.Country!="IN")

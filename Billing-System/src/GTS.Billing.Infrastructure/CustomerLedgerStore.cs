@@ -341,7 +341,9 @@ public sealed class CustomerLedgerStore(DevelopmentDatabase database) : ICustome
                     return Invalid("Select an ordered date range within the financial year.");
                 var incomplete=await legacy.AnyAsync(x=>x.Date<=asOf,ct);
                 var entries=posting.Entries.Where(x=>x.CustomerId==customer.Id && x.EffectiveDate<=asOf);
-                return await ReadStatementAsync(entries,from,asOf,incomplete,CanReversal("ViewAudit"),ct);
+                return await ReadStatementAsync(db,entries,from,asOf,incomplete,CanReversal("ViewAudit"),CanCheque("View"),
+                    CanReceipt("ViewHistory") && CanReceipt("ViewPosted"),
+                    CanRefund("View") && CanRefund("ViewPaymentDetails"),ct);
             }
             if(request.Notes.Length>500 || request.Notes.Any(char.IsControl))
                 return Invalid("Enter single-line notes of up to 500 characters.");
@@ -455,8 +457,9 @@ public sealed class CustomerLedgerStore(DevelopmentDatabase database) : ICustome
         }).ToArray());
     }
 
-    private static async Task<CustomerLedgerResult> ReadStatementAsync(IQueryable<CustomerLedgerEntry> entries,
-        DateOnly from,DateOnly asOf,bool incomplete,bool reversalAudit,CancellationToken ct)
+    private static async Task<CustomerLedgerResult> ReadStatementAsync(BillingDbContext db,IQueryable<CustomerLedgerEntry> entries,
+        DateOnly from,DateOnly asOf,bool incomplete,bool reversalAudit,bool viewCheques,bool viewReceiptModes,
+        bool viewRefundModes,CancellationToken ct)
     {
         decimal opening=0,debit=0,credit=0;
         if(!incomplete)
@@ -468,11 +471,46 @@ public sealed class CustomerLedgerStore(DevelopmentDatabase database) : ICustome
         }
         var lines=new List<CustomerLedgerLine>();
         var running=opening;
+        var originals=db.Set<CustomerLedgerEntry>();
         await foreach(var row in entries.Where(x=>x.EffectiveDate>=from)
             .OrderBy(x=>x.EffectiveDate).ThenBy(x=>x.PostedUtc).ThenBy(x=>x.Id)
-            .Select(x=>new {x.Id,x.EffectiveDate,x.Reference,x.Source,x.DebitMinor,x.CreditMinor,x.OriginalId,x.PostedUtc,
-                Offset=x.Source=="RefundPaymentCancellation" || x.Source=="RefundPayment" &&
-                    entries.Any(c=>c.Source=="RefundPaymentCancellation" && c.OriginalId==x.Id && c.EffectiveDate==x.EffectiveDate)})
+            .Select(x=>new {Entry=x,PaymentDocumentId=x.OriginalId==null?(Guid?)x.DocumentId:
+                originals.Where(original=>original.Id==x.OriginalId && original.CompanyId==x.CompanyId &&
+                    original.CustomerId==x.CustomerId && original.Source==(x.Source=="ReceiptPaymentReversal"?"ReceiptPayment":"RefundPayment"))
+                    .Select(original=>(Guid?)original.DocumentId).FirstOrDefault()})
+            .Select(row=>new
+            {
+                x=row.Entry,
+                PaymentMode=(row.Entry.Source=="ChequeClearance" || row.Entry.Source=="ChequeReturn")?"Cheque":
+                    viewReceiptModes && (row.Entry.Source=="ReceiptPayment" || row.Entry.Source=="ReceiptPaymentReversal")
+                    ?(from payment in db.Set<CustomerReceiptPayment>()
+                      join receipt in db.Set<CustomerReceipt>() on new {payment.CompanyId,Id=payment.ReceiptId}
+                          equals new {receipt.CompanyId,Id=receipt.DraftId}
+                      where payment.CompanyId==row.Entry.CompanyId && payment.Id==row.PaymentDocumentId &&
+                            receipt.CustomerId==row.Entry.CustomerId
+                      select payment.Mode).FirstOrDefault():
+                    viewRefundModes && (row.Entry.Source=="RefundPayment" || row.Entry.Source=="RefundPaymentReversal" ||
+                        row.Entry.Source=="RefundPaymentCancellation")
+                    ?(from payment in db.Set<RefundPaymentLine>()
+                      join refund in db.Set<CustomerRefundDraft>() on new {payment.CompanyId,Id=payment.DraftId}
+                          equals new {refund.CompanyId,refund.Id}
+                      where payment.CompanyId==row.Entry.CompanyId && payment.Id==row.PaymentDocumentId &&
+                            refund.CustomerId==row.Entry.CustomerId
+                      select payment.Mode).FirstOrDefault():null
+            })
+            .Select(row=>new {row.x.Id,row.x.EffectiveDate,row.x.Reference,row.x.Source,row.x.DebitMinor,row.x.CreditMinor,
+                row.x.OriginalId,row.x.PostedUtc,row.PaymentMode,
+                ChequeNumber=viewCheques && (row.x.Source=="ChequeClearance" || row.x.Source=="ChequeReturn")
+                    ?(from chequeEvent in db.Set<ChequeEvent>()
+                      join payment in db.Set<CustomerReceiptPayment>() on new {chequeEvent.CompanyId,Id=chequeEvent.PaymentId}
+                          equals new {payment.CompanyId,payment.Id}
+                      join receipt in db.Set<CustomerReceipt>() on new {payment.CompanyId,Id=payment.ReceiptId}
+                          equals new {receipt.CompanyId,Id=receipt.DraftId}
+                      where chequeEvent.CompanyId==row.x.CompanyId && chequeEvent.Id==row.x.DocumentId &&
+                            receipt.CustomerId==row.x.CustomerId && payment.Mode=="Cheque"
+                      select payment.ChequeNumber).FirstOrDefault():null,
+                Offset=row.x.Source=="RefundPaymentCancellation" || row.x.Source=="RefundPayment" &&
+                    entries.Any(c=>c.Source=="RefundPaymentCancellation" && c.OriginalId==row.x.Id && c.EffectiveDate==row.x.EffectiveDate)})
             .AsAsyncEnumerable().WithCancellation(ct))
         {
             var dr=row.DebitMinor/100m;
@@ -481,7 +519,7 @@ public sealed class CustomerLedgerStore(DevelopmentDatabase database) : ICustome
             if(!row.Offset) running+=dr-cr;
             lines.Add(new(row.Id,row.EffectiveDate,"",row.Reference,row.Source,dr,cr,incomplete?null:running,
                 reversalAudit && (row.Source is "DebitAdjustmentReversal" or "CreditAdjustmentReversal")?row.PostedUtc:null,
-                OriginalId:row.OriginalId));
+                OriginalId:row.OriginalId,ChequeNumber:row.ChequeNumber,PaymentMode:row.PaymentMode));
         }
         return new(CompanyOutcome.Success,incomplete?"Legacy finalized invoices are missing ledger postings. Authoritative balances are unavailable.":null,
             Lines:lines,Opening:incomplete?null:opening,Debit:debit,Credit:credit,Balance:incomplete?null:opening+debit-credit,AsOf:asOf);

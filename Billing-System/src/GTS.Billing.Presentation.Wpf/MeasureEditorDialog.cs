@@ -193,11 +193,14 @@ internal sealed class MeasureEditorDialog : Window
 
     private static Guid? Id(ComboBox combo) => combo.SelectedItem is MeasureChoice choice && choice.Id != Guid.Empty ? choice.Id : null;
 
+    internal bool CompactFields {get;set;}
+
     internal TextBox Text(string label, string? value, int length, bool locked=false, string? labelKey=null, Panel? panel=null)
     {
         var box = new TextBox { Text=value ?? "", MaxLength=length, IsReadOnly=readOnly || locked,
             TextWrapping=TextWrapping.Wrap, AcceptsReturn=length>=500, MinWidth=75,
-            MinHeight=32, Padding=new Thickness(7,4,7,4), VerticalContentAlignment=VerticalAlignment.Center };
+            MinHeight=CompactFields?26:32, Padding=new Thickness(7,CompactFields?2:4,7,CompactFields?2:4),
+            VerticalContentAlignment=VerticalAlignment.Center };
         AddField(labelKey is null ? label : SettingsDisplay.Text(labelKey,label.TrimEnd(' ','*')) + (label.EndsWith('*') ? " *" : ""), box, panel);
         if(!box.IsReadOnly) box.TextChanged += (_,_) => dirty = true;
         return box;
@@ -209,8 +212,8 @@ internal sealed class MeasureEditorDialog : Window
         ComboBox combo=searchable ? new SearchableComboBox() : new ComboBox();
         combo.DisplayMemberPath=path;
         combo.IsEnabled=!readOnly && !locked;
-        combo.MinHeight=32;
-        combo.Padding=new Thickness(7,4,7,4);
+        combo.MinHeight=CompactFields?26:32;
+        combo.Padding=new Thickness(7,CompactFields?2:4,7,CompactFields?2:4);
         SearchableComboBox.SetSource(combo,items);
         combo.SelectedItem=selected;
         AddField(label,combo,panel);
@@ -228,7 +231,7 @@ internal sealed class MeasureEditorDialog : Window
 
     internal void AddField(string label, Control control, Panel? panel)
     {
-        var group = new StackPanel { Margin=new Thickness(0,0,8,10) };
+        var group = new StackPanel { Margin=new Thickness(0,0,8,CompactFields?5:10) };
         if(!string.IsNullOrEmpty(label))
         {
             group.Children.Add(new Label { Content=label, Target=control, Padding=new Thickness(0,0,0,4) });
@@ -244,6 +247,24 @@ internal sealed class MeasureEditorDialog : Window
         group.Children.Add(warning);
         fieldErrors[control]=(error,frame,warning);
         (panel ?? fields).Children.Add(group);
+    }
+
+    internal void UseHorizontalLabel(Control control,double labelWidth=112)
+    {
+        if(control.Parent is not Border {Parent:StackPanel group} ||
+            group.Parent is not Panel panel || group.Children.OfType<Label>().FirstOrDefault() is not { } label) return;
+        var index=panel.Children.IndexOf(group);
+        panel.Children.RemoveAt(index);
+        group.Children.Remove(label);
+        label.Width=labelWidth;
+        label.VerticalAlignment=VerticalAlignment.Top;
+        label.Padding=new Thickness(0,CompactFields?5:7,8,0);
+        label.Content=$"{label.Content}:";
+        var row=new DockPanel {Tag=group.Tag,Visibility=group.Visibility};
+        group.Visibility=Visibility.Visible;
+        row.Children.Add(label);
+        row.Children.Add(group);
+        panel.Children.Insert(index,row);
     }
 
     private static Button Button(string label, Panel panel)
@@ -320,11 +341,11 @@ internal sealed class MeasureEditorDialog : Window
     internal void AddCard(string title,FrameworkElement content)
     {
         var body=new StackPanel();
-        body.Children.Add(new TextBlock {Text=title,FontSize=16,FontWeight=FontWeights.SemiBold,
+        body.Children.Add(new TextBlock {Text=title,FontSize=CompactFields?14:16,FontWeight=FontWeights.SemiBold,
             Margin=new Thickness(0,0,0,10)});
         body.Children.Add(content);
         var card=new Border {Child=body,CornerRadius=new CornerRadius(8),
-            Padding=new Thickness(13),Margin=new Thickness(0,0,0,12),BorderThickness=new Thickness(1)};
+            Padding=new Thickness(CompactFields?9:13),Margin=new Thickness(0,0,0,CompactFields?8:12),BorderThickness=new Thickness(1)};
         card.SetResourceReference(Border.BackgroundProperty,"Palette.Surface");
         card.SetResourceReference(Border.BorderBrushProperty,"Palette.GridLine");
         fields.Children.Add(card);
@@ -366,24 +387,22 @@ internal sealed class MeasureEditorDialog : Window
     internal void ShowConfiguredField(Control control,bool visible)
     {
         if(control.Parent is Border {Parent:StackPanel group})
-            group.Visibility=visible?Visibility.Visible:Visibility.Collapsed;
+        {
+            FrameworkElement container=group.Parent is DockPanel row?row:group;
+            container.Visibility=visible?Visibility.Visible:Visibility.Collapsed;
+        }
     }
 
     internal void OrderConfiguredSections()=>OrderConfigured(fields);
     internal void ApplyInvoiceEntryLayout(string layout,FrameworkElement header,FrameworkElement products,
-        FrameworkElement? customer,FrameworkElement addresses)
+        FrameworkElement customer)
     {
-        if(customer is not null)
-        {
-            fields.Children.Remove(customer);
-            fields.Children.Insert(fields.Children.IndexOf(header)+1,customer);
-            fields.Children.Remove(addresses);
-            fields.Children.Insert(fields.Children.IndexOf(customer)+1,addresses);
-        }
+        fields.Children.Remove(customer);
+        fields.Children.Insert(fields.Children.IndexOf(header)+1,customer);
         if(layout=="Legacy Keyboard-Friendly")
         {
             fields.Children.Remove(products);
-            fields.Children.Insert(fields.Children.IndexOf(customer is null?header:addresses)+1,products);
+            fields.Children.Insert(fields.Children.IndexOf(customer)+1,products);
         }
         else if(layout=="Split Layout" && Width>=1100)
         {
@@ -394,22 +413,18 @@ internal sealed class MeasureEditorDialog : Window
             var sections=fields.Children.Cast<UIElement>().ToArray();
             fields.Children.Clear();
             foreach(var section in sections.Where(section=>section!=products &&
-                (customer is null || section!=header && section!=customer && section!=addresses))) stack.Children.Add(section);
+                section!=header && section!=customer)) stack.Children.Add(section);
             grid.Children.Add(stack);
             Grid.SetColumn(products,1);
             grid.Children.Add(products);
-            if(customer is not null)
-            {
-                fields.Children.Add(header);
-                fields.Children.Add(customer);
-                fields.Children.Add(addresses);
-            }
+            fields.Children.Add(header);
+            fields.Children.Add(customer);
             fields.Children.Add(grid);
         }
-        else if(customer is not null && fields.Children.IndexOf(products)<fields.Children.IndexOf(addresses))
+        else if(fields.Children.IndexOf(products)<fields.Children.IndexOf(customer))
         {
             fields.Children.Remove(products);
-            fields.Children.Insert(fields.Children.IndexOf(addresses)+1,products);
+            fields.Children.Insert(fields.Children.IndexOf(customer)+1,products);
         }
     }
     internal static void OrderConfigured(Panel panel)
@@ -434,9 +449,9 @@ internal sealed class MeasureEditorDialog : Window
         foreach(var control in controls) fieldErrors.Remove(control);
     }
 
-    internal void Save(Func<Task<string?>> operation,string label="Save",bool primary=false,Panel? panel=null,string? icon=null)
+    internal Button? Save(Func<Task<string?>> operation,string label="Save",bool primary=false,Panel? panel=null,string? icon=null)
     {
-        if (readOnly) return;
+        if (readOnly) return null;
         var save = Button(label, panel??actions);
         if(icon is not null) BillingIcon.Set(save,label,icon);
         if(primary && !SystemParameters.HighContrast)
@@ -460,5 +475,6 @@ internal sealed class MeasureEditorDialog : Window
             discard = true;
             Close();
         };
+        return save;
     }
 }

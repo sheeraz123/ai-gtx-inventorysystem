@@ -324,7 +324,8 @@ public sealed class CustomerStore(DevelopmentDatabase database) : ICustomerStore
         if(d.Status!="Active") missing.Add("Customer is "+d.Status+".");
         if(d.Credit.CreditHold) missing.Add("Customer is on credit hold; release the hold before new invoice selection.");
         if(string.IsNullOrWhiteSpace(d.LegalName)||string.IsNullOrWhiteSpace(d.Code)) missing.Add("Customer identity is incomplete.");
-        var bill=ResolveAddress(d,selected?.BillingAddressId,true);var ship=ResolveAddress(d,selected?.ShippingAddressId,false);
+        var bill=ResolveAddress(d,selected?.BillingAddressId,true);
+        var ship=selected?.ShippingSameAsBilling==true?bill:ResolveAddress(d,selected?.ShippingAddressId,false);
         if(bill is null) missing.Add("Select an active Billing/Both address or configure a default billing address.");
         if(ship is null) missing.Add("Select an active Shipping/Both address or configure a default shipping address.");
         var tax=CustomerRules.Validate(d).Errors.Where(x=>x.Key is "Gstin" or "Pan" or "GstStateCode" or "RegistrationType").Select(x=>x.Value);
@@ -339,7 +340,8 @@ public sealed class CustomerStore(DevelopmentDatabase database) : ICustomerStore
         var detail=await Read(db,customer,ct);var d=detail.Draft;
         var eligibility=Eligibility(d,request);
         if(!eligibility.CanSelectForNewInvoice) return new(CustomerOutcome.Ineligible,context,detail with {Eligibility=eligibility});
-        var bill=ResolveAddress(d,request.BillingAddressId,true)!;var ship=ResolveAddress(d,request.ShippingAddressId,false)!;
+        var bill=ResolveAddress(d,request.BillingAddressId,true)!;
+        var ship=request.ShippingSameAsBilling?bill:ResolveAddress(d,request.ShippingAddressId,false)!;
         var contact=request.ContactId is not null?d.Contacts.SingleOrDefault(x=>x.Id==request.ContactId&&x.IsActive):
             request.IncludeContactDetails?d.Contacts.SingleOrDefault(x=>x.IsPrimary&&x.IsActive):null;
         if(request.ContactId is not null&&contact is null) return new(CustomerOutcome.InvalidInput,context);

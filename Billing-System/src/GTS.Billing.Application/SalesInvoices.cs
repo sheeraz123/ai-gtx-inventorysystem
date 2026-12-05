@@ -17,7 +17,16 @@ public sealed record SalesLineInput(Guid ProductId,Guid? UnitId,decimal Quantity
 public sealed record SalesTransport(string GoodsReceipt, string Vehicle, string Weight, string Carrier,
     string OrderThrough, string PrivateMark, string Document, string PreparedBy,string Distance="",string TransportId="");
 public enum SalesIntent { Local, Interstate }
-public sealed record SalesEntryDetails(SalesIntent? Intent=null,string PaymentMode="",string Tcs="",string Reversal="",string Ern="");
+public sealed record SalesEntryDetails(SalesIntent? Intent=null,string PaymentMode="",string Tcs="",string Reversal="",string Ern="",
+    bool ShippingSameAsBilling=false);
+public static class SalesInvoicePaymentModes
+{
+    public static bool IsValidName(string? value)=>value is {Length:>0 and <=60} && !value.Any(char.IsControl);
+
+    public static IReadOnlyList<string> Read(string? configured=null)=>new[]{"Cash","Credit"}
+        .Concat((configured??"").Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries))
+        .Where(IsValidName).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+}
 public sealed record SalesDraft(DateOnly Date,Guid? YearId=null,Guid? SeriesId=null,Guid? RegistrationId=null,
     Guid? CustomerId=null,Guid? BillingAddressId=null,Guid? ShippingAddressId=null,string PlaceOfSupply="",
     GstJurisdiction Jurisdiction=GstJurisdiction.Unresolved, bool DomesticConfirmed=false,string PurchaseOrder="",
@@ -68,7 +77,7 @@ public sealed record SalesOptions(IReadOnlyList<SalesChoice> Years,IReadOnlyList
     IReadOnlyList<SalesChoice> Shipping,IReadOnlyList<SalesChoice> Products,IReadOnlyList<SalesChoice> Units,
     string? CompanyName=null,IReadOnlyList<SalesTaxChoice>? TaxChoices=null,bool CanFillMrp=false,bool CanLinkTax=false,
     IReadOnlyList<SalesVariantChoice>? Variants=null,SalesFormConfiguration? Form=null,string? PreparedBy=null,
-    string EntryLayout="Company default",bool GraftexEntry=false)
+    string EntryLayout="Company default",bool GraftexEntry=false,IReadOnlyList<string>? PaymentModes=null)
 {
     public static bool IncludesDate(SalesChoice year,DateOnly date)=>year.Active && year.From<=date && year.To>=date;
     public SalesChoice? DefaultYear(DateOnly date)=>ChooseDefault(Years.Where(year=>IncludesDate(year,date)));
@@ -89,7 +98,7 @@ public sealed record SalesVariantChoice(Guid Id,Guid ProductId,string Code,strin
     public string Label=>string.Join(" · ",new[]{Code,Sku,Barcode,Attributes}.Where(x=>!string.IsNullOrWhiteSpace(x)));
 }
 public sealed record SalesTaxChoice(Guid AssignmentId,Guid ClassificationId,string Type,string Code,string Context,
-    decimal Rate,DateOnly From,DateOnly? To,bool Selectable)
+    decimal Rate,DateOnly From,DateOnly? To,bool Selectable,TaxSnapshot? Snapshot=null)
 {
     public string Label=>$"{Code} · {Rate:G29}% · {Context}";
     public bool Applies(DateOnly date)=>From<=date && (To is null || date<To);
@@ -118,7 +127,7 @@ public readonly record struct SalesPriceAmounts(decimal Gross,decimal Discount)
 }
 
 public sealed record SalesCustomerAddresses(Guid CustomerId,long Version,string Name,string? Gstin,
-    IReadOnlyList<CustomerAddressDraft> Addresses);
+    IReadOnlyList<CustomerAddressDraft> Addresses,string? Pan=null);
 
 public sealed record SalesFieldError(string Field,string Message,int? Line=null);
 

@@ -48,14 +48,17 @@ internal sealed class CustomerChequeStore(BillingDbContext db,Guid company,Guid 
                 && (receipt=="" || i.Receipt.Number.ToUpper().Contains(receipt))
                 && (number=="" || i.Payment.ChequeNumber.ToUpper().Contains(number))
                 && (bank=="" || i.Payment.Account.ToUpper().Contains(bank))
-            let latest=events.Where(x=>x.PaymentId==i.Payment.Id).OrderByDescending(x=>x.Step)
-            let status=latest.Select(x=>x.Kind).FirstOrDefault()??"Pending"
+            let status=events.Where(x=>x.PaymentId==i.Payment.Id).OrderByDescending(x=>x.Step)
+                .Select(x=>x.Kind).FirstOrDefault()??"Pending"
             where filter.Status=="" || status==filter.Status
             orderby i.Payment.ChequeDate descending,i.Payment.Id
             select new {i.Payment.Id,i.CustomerName,i.Receipt.Number,Cheque=i.Payment.ChequeNumber,
                 i.Payment.Account,i.Payment.ChequeDate,i.Payment.AmountMinor,Status=status,
-                StatusDate=latest.Select(x=>(DateOnly?)x.EffectiveDate).FirstOrDefault()};
+                StatusDate=events.Where(x=>x.PaymentId==i.Payment.Id).OrderByDescending(x=>x.Step)
+                    .Select(x=>(DateOnly?)x.EffectiveDate).FirstOrDefault()};
         var rows=await query.Take(200).ToArrayAsync(ct);
+        if(rows.Any(x=>x.ChequeDate is null))
+            return Invalid("A posted cheque is missing its cheque date. Review the receipt details.");
         return new(CompanyOutcome.Success,rows.Length==200?"Showing up to 200 cheques. Refine the filters for more specific results.":null,
             Cheques:rows.Select(x=>new ChequeRow(x.Id,x.CustomerName,x.Number,x.Cheque,x.Account,x.ChequeDate!.Value,
                 x.AmountMinor/100m,x.Status,x.StatusDate)).ToArray());

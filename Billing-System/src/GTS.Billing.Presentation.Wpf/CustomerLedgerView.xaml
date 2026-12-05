@@ -504,6 +504,8 @@
       <DataGrid.Columns>
        <DataGridTextColumn Header="Effective date" Binding="{Binding Date}"/>
        <DataGridTextColumn Header="Reference" Binding="{Binding Reference}"/>
+       <DataGridTextColumn Header="Payment mode" Binding="{Binding PaymentMode}"/>
+       <DataGridTextColumn Header="Cheque no." Binding="{Binding ChequeNumber}"/>
        <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="*"/>
        <DataGridTextColumn Header="Debit (₹)" Binding="{Binding Debit,StringFormat=N2}"/>
        <DataGridTextColumn Header="Credit (₹)" Binding="{Binding Credit,StringFormat=N2}"/>

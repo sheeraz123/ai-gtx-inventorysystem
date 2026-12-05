@@ -7,7 +7,7 @@ public enum CustomerOperation {Context,List,Get,Create,Update,Status,AddAddress,
 public sealed record CustomerCompanyContext(Guid CompanyId,string Code,string Name);
 public sealed record CustomerFilter(string? Search=null,string? Status=null,string? RegistrationType=null,int Page=1,int PageSize=50);
 public sealed record CustomerSnapshotRequest(Guid? BillingAddressId=null,Guid? ShippingAddressId=null,Guid? ContactId=null,
-    bool IncludePan=false,bool IncludeContactDetails=false,bool IncludeAadhaarSuffix=false);
+    bool IncludePan=false,bool IncludeContactDetails=false,bool IncludeAadhaarSuffix=false,bool ShippingSameAsBilling=false);
 public sealed record CustomerRequest(CustomerOperation Operation,Guid? ExpectedCompanyId=null,Guid? CustomerId=null,long? ExpectedVersion=null,
     CustomerDraft? Draft=null,CustomerFilter? Filter=null,string? Status=null,CustomerAddressDraft? Address=null,CustomerContactDraft? Contact=null,
     Guid? EntryId=null,CustomerCreditDraft? Credit=null,CustomerOpeningDraft? Opening=null,CustomerSnapshotRequest? Snapshot=null,bool AcknowledgeDuplicates=false);

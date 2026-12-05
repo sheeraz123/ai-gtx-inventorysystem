@@ -169,6 +169,14 @@ public static partial class SettingsRegistry
     public static readonly SettingKey<string> BillingAddress=Choice("Sales.BillingAddress",Sales,"Billing address selection","Prefer customer default",Company,["Prefer customer default","Require explicit selection"],BusinessEdit);
     public static readonly SettingKey<string> ShippingAddress=Choice("Sales.ShippingAddress",Sales,"Shipping address selection","Prefer customer default",Company,["Prefer customer default","Require explicit selection"],BusinessEdit);
     public static readonly SettingKey<string> PaymentTerms=Text("Sales.PaymentTerms",Sales,"Default payment terms","",Company,BusinessEdit,500,true);
+    public static readonly SettingKey<string> InvoicePaymentModes=new("Sales.InvoicePaymentModes",Sales,"Payment Mode Master",
+        "Enter additional invoice payment modes separated by commas, such as UPI, Cheque, Bank Transfer. Cash and Credit are built in.",
+        Company,SettingKind.Text,"",value=>
+        {
+            var names=value.Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
+            return (value.Length<=1000 && names.Length<=30 && names.All(SalesInvoicePaymentModes.IsValidName),
+                string.Join(", ",names.Distinct(StringComparer.OrdinalIgnoreCase)));
+        },value=>value,BusinessEdit);
     public static readonly SettingKey<int> CreditDays=Number("Sales.CreditDays",Sales,"Default customer credit days",0,0,36500,Company,BusinessEdit);
     public static readonly SettingKey<bool> CreditWarning=Flag("Sales.CreditHoldWarning",Sales,"Show credit hold guidance",true,Company,BusinessEdit);
     public static readonly SettingKey<bool> InactiveWarning=Flag("Sales.InactiveWarning",Sales,"Show inactive customer guidance",true,Company,BusinessEdit);
@@ -232,7 +240,7 @@ public static partial class SettingsRegistry
         AppTitle,Subtitle,WindowTitle,HomeHeading,Welcome,CompanyDisplay,LandingPage,DateFormat,TimeFormat,NumberFormat,CurrencyFormat,Language,
         Theme,Density,FontScale,SearchDebounce,PageSize,AlternateRows,RowDensity,InvoiceTagline,PrintedCompanyName,ShowBank,ShowIfsc,
         ShowBranch,ShowAccountHolder,ShowAccountNumber,ShowPaymentInstructions,InvoiceDateFormat,InvoiceQuantity,InvoiceRate,InvoiceAmount,InvoiceCurrency,Thousands,
-        CustomerSelection,BillingAddress,ShippingAddress,PaymentTerms,CreditDays,CreditWarning,InactiveWarning,RequirePo,InvoiceRemarks,FooterNotes,
+        CustomerSelection,BillingAddress,ShippingAddress,PaymentTerms,InvoicePaymentModes,CreditDays,CreditWarning,InactiveWarning,RequirePo,InvoiceRemarks,FooterNotes,
         ProductType,QuantityPlaces,ProductRatePlaces,ProductSearch,ProductSku,ProductBarcode,ProductHsn,ProductDescription,ProductImage,ProductUnit,
         ReorderWarning,LowStockWarning,TaxPlaces,TaxSummary,Printer,Paper,Orientation,Copies,Preview,PageNumbers,PrintTime,CopyLabel,HeaderSpacing,FooterSpacing,InvoiceTemplate
     ];

@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using GTS.Billing.Application;
 using GTS.Billing.Domain;
 
@@ -11,14 +12,19 @@ internal sealed class SalesInvoiceAddressCards
     private readonly ComboBox customer;
     private readonly ComboBox bill;
     private readonly ComboBox ship;
+    private readonly CheckBox sameAddress=new() {Content="Shipping address same as billing",
+        VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(8,5,0,5)};
+    private readonly StackPanel shippingSection=new();
     private readonly TextBlock billText=new() {TextWrapping=TextWrapping.Wrap};
     private readonly TextBlock shipText=new() {TextWrapping=TextWrapping.Wrap};
     private readonly StackPanel billEditor=new(),shipEditor=new();
-    internal bool IsEditing {get;private set;}
+    private readonly Dictionary<bool,(Guid? Id,Control[] Fields)> inlineEditors=new();
+    private bool? editingBilling;
+    internal bool IsEditing=>editingBilling.HasValue;
+    private bool customerWasEnabled;
     private readonly NoticeBanner notice=new() {Margin=new Thickness(0,6,0,0)};
     private readonly Button billEdit=new() {Content="Edit Address",HorizontalAlignment=HorizontalAlignment.Left};
     private readonly Button shipEdit=new() {Content="Edit Address",HorizontalAlignment=HorizontalAlignment.Left};
-    private readonly Button copy=new() {Content="Copy billing to shipping",HorizontalAlignment=HorizontalAlignment.Left};
     private readonly MasterSearch loading=new();
     private readonly Func<Guid,CancellationToken,Task<SalesResult>> load;
     private readonly Func<Guid,long,CustomerAddressDraft,Guid?,CancellationToken,Task<CustomerResult>> save;
@@ -27,7 +33,8 @@ internal sealed class SalesInvoiceAddressCards
     private SalesCustomerAddresses? current;
 
     internal Guid? BillingId=>(bill.SelectedItem as SalesChoice)?.Id;
-    internal Guid? ShippingId=>(ship.SelectedItem as SalesChoice)?.Id;
+    internal bool ShippingSameAsBilling=>sameAddress.IsChecked==true;
+    internal Guid? ShippingId=>ShippingSameAsBilling?BillingId:(ship.SelectedItem as SalesChoice)?.Id;
     internal Control BillingField=>bill;
     internal Control ShippingField=>ship;
     internal Panel Section {get;}
@@ -36,56 +43,61 @@ internal sealed class SalesInvoiceAddressCards
 
     internal SalesInvoiceAddressCards(MeasureEditorDialog owner,ComboBox customer,Guid? savedBill,Guid? savedShip,
         Func<Guid,CancellationToken,Task<SalesResult>> load,
-        Func<Guid,long,CustomerAddressDraft,Guid?,CancellationToken,Task<CustomerResult>> save,bool canEdit,SalesFormConfiguration form)
+        Func<Guid,long,CustomerAddressDraft,Guid?,CancellationToken,Task<CustomerResult>> save,bool canEdit,SalesFormConfiguration form,
+        bool shippingSameAsBilling)
     {
         this.owner=owner;this.customer=customer;this.load=load;this.save=save;this.canEdit=canEdit;this.form=form;
-        var columns=new Grid();
-        columns.ColumnDefinitions.Add(new());columns.ColumnDefinitions.Add(new());
-        var left=new StackPanel();
-        var right=new StackPanel();
-        var billingFirst=form.Field("BillingDetails").Order<=form.Field("ShippingDetails").Order;
-        AddCard(columns,left,form.Field("BillingDetails").Label,billingFirst?0:1);
-        AddCard(columns,right,form.Field("ShippingDetails").Label,billingFirst?1:0);
-        bill=owner.Choice<SalesChoice>("Saved billing address",[],null,nameof(SalesChoice.Label),left,searchable:true);
-        ship=owner.Choice<SalesChoice>("Saved shipping address",[],null,nameof(SalesChoice.Label),right,searchable:true);
+        var billingSelection=new WrapPanel();
+        var billingSection=new StackPanel();
+        sameAddress.IsChecked=shippingSameAsBilling;
+        bill=owner.Choice<SalesChoice>("Saved billing address",[],null,nameof(SalesChoice.Label),billingSelection,searchable:true);
+        bill.Width=300;
+        shippingSection.Children.Add(Heading(form.Field("ShippingDetails").Label));
+        ship=owner.Choice<SalesChoice>("Saved shipping address",[],null,nameof(SalesChoice.Label),shippingSection,searchable:true);
+        ship.MaxWidth=300;
+        ship.HorizontalAlignment=HorizontalAlignment.Left;
+        ship.MinWidth=220;
         owner.ConfigureField(bill,form.Field("BillingAddressId"),form.Rules.ContainsKey("BillingAddressId"));
         owner.ConfigureField(ship,form.Field("ShippingAddressId"),form.Rules.ContainsKey("ShippingAddressId"));
-        left.Children.Add(billText);right.Children.Add(shipText);
-        left.Children.Add(billEdit);
-        var actions=new WrapPanel();
-        actions.Children.Add(shipEdit);actions.Children.Add(copy);right.Children.Add(actions);
-        left.Children.Add(billEditor);right.Children.Add(shipEditor);
-        foreach(var button in new[]{billEdit,shipEdit,copy}) button.Margin=new Thickness(0,7,7,0);
-        copy.Content=form.Field("CopyBilling").Label;
-        copy.Visibility=form.Field("CopyBilling").Visible?Visibility.Visible:Visibility.Collapsed;
+        owner.UseHorizontalLabel(bill,136);
+        owner.UseHorizontalLabel(ship,136);
+        billingSelection.Children.Add(sameAddress);
+        billingSection.Children.Add(Heading(form.Field("BillingDetails").Label));
+        billingSection.Children.Add(billText);
+        billingSection.Children.Add(billEdit);
+        billingSection.Children.Add(billEditor);
+        shippingSection.Children.Add(shipText);
+        shippingSection.Children.Add(shipEdit);
+        shippingSection.Children.Add(shipEditor);
+        foreach(var button in new[]{billEdit,shipEdit}) button.Margin=new Thickness(0,7,7,0);
         billEdit.Visibility=form.Field("EditBilling").Visible?Visibility.Visible:Visibility.Collapsed;
         shipEdit.Visibility=form.Field("EditShipping").Visible?Visibility.Visible:Visibility.Collapsed;
-        Section=new StackPanel {Tag=Math.Min(form.Field("BillingDetails").Order,form.Field("ShippingDetails").Order),
-            Children={columns,notice}};
-        owner.AddSection(Section);
+        Section=new StackPanel {Children={billingSelection,billingSection,shippingSection,notice}};
         customer.SelectionChanged+=(_,_)=>Reload(null,null);
-        bill.SelectionChanged+=(_,_)=>Render();
-        ship.SelectionChanged+=(_,_)=>Render();
-        billEdit.Click+=(_,_)=>Edit(true,false);
-        shipEdit.Click+=(_,_)=>Edit(false,false);
-        copy.Click+=(_,_)=>Edit(false,true);
+        bill.SelectionChanged+=(_,_)=>{Render();if(!IsLoading) Changed?.Invoke();};
+        ship.SelectionChanged+=(_,_)=>{Render();if(!IsLoading) Changed?.Invoke();};
+        sameAddress.Checked+=(_,_)=>ToggleShipping();
+        sameAddress.Unchecked+=(_,_)=>ToggleShipping();
+        billEdit.Click+=(_,_)=>Edit(true);
+        shipEdit.Click+=(_,_)=>Edit(false);
         owner.Loaded+=(_,_)=>Reload(savedBill,savedShip);
         owner.Closed+=(_,_)=>loading.Cancel();
         Render();
     }
 
-    private static void AddCard(Grid grid,StackPanel fields,string title,int column)
+    private void ToggleShipping()
     {
-        var body=new StackPanel();
-        body.Children.Add(new TextBlock {Text=title,FontWeight=FontWeights.SemiBold,FontSize=16,Margin=new Thickness(0,0,0,8)});
-        body.Children.Add(fields);
-        var card=new Border {Child=body,CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1),
-            Padding=new Thickness(12),Margin=new Thickness(column==1?6:0,0,column==0?6:0,10)};
-        card.SetResourceReference(Border.BorderBrushProperty,"Palette.GridLine");
-        card.SetResourceReference(Border.BackgroundProperty,"Palette.Surface");
-        SalesInvoiceEditor.StyleCard(card);
-        Grid.SetColumn(card,column);
-        grid.Children.Add(card);
+        owner.MarkChanged();
+        Render();
+        Changed?.Invoke();
+    }
+
+    private static Border Heading(string title)
+    {
+        var heading=new Border {Child=new TextBlock {Text=title,FontWeight=FontWeights.SemiBold},
+            BorderThickness=new Thickness(0,0,0,1),Padding=new Thickness(0,4,0,4),Margin=new Thickness(0,2,0,5)};
+        heading.SetResourceReference(Border.BorderBrushProperty,"Palette.GridLine");
+        return heading;
     }
 
     private void Reload(Guid? preferredBill,Guid? preferredShip,string? savedMessage=null)
@@ -112,7 +124,7 @@ internal sealed class SalesInvoiceAddressCards
             else
             {
                 Select(bill,true,preferredBill);
-                Select(ship,false,preferredShip);
+                Select(ship,false,ShippingSameAsBilling?null:preferredShip);
                 if(savedMessage is not null){notice.Kind=NoticeKind.Success;notice.Text=savedMessage;}
             }
             IsLoading=false;
@@ -133,18 +145,43 @@ internal sealed class SalesInvoiceAddressCards
     }
 
     private CustomerAddressDraft? Address(bool billing)=>
-        current?.Addresses.FirstOrDefault(a=>a.Id==(billing?BillingId:ShippingId));
+        current?.Addresses.FirstOrDefault(a=>a.Id==(billing?BillingId:(ship.SelectedItem as SalesChoice)?.Id));
 
     private void Render()
     {
         var billing=Address(true);var shipping=Address(false);
+        RenderInline(true,billing);
+        if(ShippingSameAsBilling) ClearEditor(false); else RenderInline(false,shipping);
+        shippingSection.Visibility=ShippingSameAsBilling?Visibility.Collapsed:Visibility.Visible;
+        sameAddress.IsEnabled=!IsEditing;
         billText.Text=Describe(billing,"billing");
         shipText.Text=Describe(shipping,"shipping");
         bill.IsEnabled=ship.IsEnabled=current is not null && !IsLoading && !IsEditing;
         billEdit.IsEnabled=shipEdit.IsEnabled=canEdit && current is not null && !IsLoading && !IsEditing;
-        copy.IsEnabled=shipEdit.IsEnabled && billing is not null;
         billEdit.Content=billing is null?"Add Address":form.Caption("EditBilling","Edit Address");
         shipEdit.Content=shipping is null?"Add Address":form.Caption("EditShipping","Edit Address");
+        billEdit.Visibility=billing is null && form.Field("EditBilling").Visible?Visibility.Visible:Visibility.Collapsed;
+        shipEdit.Visibility=shipping is null && form.Field("EditShipping").Visible?Visibility.Visible:Visibility.Collapsed;
+        billEditor.IsEnabled=editingBilling!=false;
+        shipEditor.IsEnabled=editingBilling!=true;
+    }
+
+    private void RenderInline(bool billing,CustomerAddressDraft? address)
+    {
+        if(IsEditing) return;
+        var summary=billing?billText:shipText;
+        var show=canEdit && address is not null && !IsLoading &&
+            form.Field(billing?"EditBilling":"EditShipping").Visible;
+        if(inlineEditors.TryGetValue(billing,out var existing) && (!show || existing.Id!=address?.Id))
+            ClearEditor(billing);
+        summary.Visibility=show?Visibility.Collapsed:Visibility.Visible;
+        if(show && !inlineEditors.ContainsKey(billing)) Edit(billing,inline:true);
+    }
+
+    private void ClearEditor(bool billing)
+    {
+        if(inlineEditors.Remove(billing,out var prior)) owner.RemoveEditorFields(prior.Fields);
+        (billing?billEditor:shipEditor).Children.Clear();
     }
 
     private string Describe(CustomerAddressDraft? address,string side)
@@ -153,72 +190,67 @@ internal sealed class SalesInvoiceAddressCards
         if(current is null) return "Select a customer to see saved addresses.";
         if(address is null) return "Select or add a "+side+" address.";
         var state=address.StateName??(address.StateCode is { } code?CompanyRules.States.GetValueOrDefault(code,code):null);
-        return string.Join(Environment.NewLine,new[]{current.Name,address.RecipientName,address.Organization,address.Line1,
-            address.Line2,address.Landmark,address.Locality,address.City,address.District,state,address.PostalCode,address.Country,
+        return string.Join(Environment.NewLine,new[]{address.RecipientName,address.Line1,
+            address.City,state,address.StateCode,address.PostalCode,
+            address.Mobile is {Length:>0} mobile?"Mobile: "+mobile:null,
+            current.Pan is {Length:>0} pan?"PAN: "+pan:null,
             form.Field("CustomerGstin").Visible && current.Gstin is {Length:>0} gstin?
                 form.Field("CustomerGstin").Label+": "+gstin:null}.Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct());
     }
 
-    private void Edit(bool billing,bool copyBilling)
+    private void Edit(bool billing,bool inline=false)
     {
         if(!canEdit || IsLoading || IsEditing || current is not { } selected) return;
         var existing=Address(billing);
-        var original=copyBilling?Address(true):existing;
-        if(copyBilling && original is null) return;
         var side=billing?"Billing":"Shipping";
         var dedicated=existing?.AddressType==side?existing:null;
-        var input=(original??new CustomerAddressDraft {RecipientName=selected.Name,Label=side}) with
+        var input=(existing??new CustomerAddressDraft {RecipientName=selected.Name,Label=side}) with
         {
             Id=dedicated?.Id,Version=dedicated?.Version??0,AddressType=side,
-            Label=dedicated?.Label??(existing is null && !copyBilling?original?.Label??side:side),
+            Label=dedicated?.Label??side,
             IsDefaultBilling=false,IsDefaultShipping=false
         };
         var editor=billing?billEditor:shipEditor;
         var summary=billing?billText:shipText;
-        var savedBilling=BillingId;
-        var savedShipping=ShippingId;
-        var customerWasEnabled=customer.IsEnabled;
-        IsEditing=true;
-        customer.IsEnabled=false;
+        Guid? savedBilling=null,savedShipping=null;
+        ClearEditor(billing);
+        if(!inline) BeginEdit();
         summary.Visibility=Visibility.Collapsed;
-        Render();
         if(existing is {AddressType:"Both"})
             editor.Children.Add(new TextBlock {Text="Saving creates a separate address for this side.",
                 TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,8)});
         var fields=new Dictionary<string,Control>();
+        var compact=new UniformGrid {Columns=2};
+        editor.Children.Add(compact);
         TextBox Field(string property,string label,string? text,int limit)
         {
-            var field=owner.Text(label,text,limit,panel:editor);
+            var field=owner.Text(label,text,limit,panel:compact);
             fields.Add(property,field);
             return field;
         }
-        var label=Field(nameof(input.Label),"Label *",input.Label,100);
         var recipient=Field(nameof(input.RecipientName),"Recipient name *",input.RecipientName,160);
-        var organization=Field(nameof(input.Organization),"Organization",input.Organization,160);
         var line1=Field(nameof(input.Line1),"Address line 1 *",input.Line1,250);
-        var line2=Field(nameof(input.Line2),"Address line 2",input.Line2,250);
-        var landmark=Field(nameof(input.Landmark),"Landmark",input.Landmark,120);
-        var locality=Field(nameof(input.Locality),"Locality",input.Locality,120);
         var city=Field(nameof(input.City),"City *",input.City,120);
-        var district=Field(nameof(input.District),"District",input.District,120);
-        var country=Field(nameof(input.Country),"Country code *",input.Country,2);
         var states=CompanyRules.States.Select(x=>new SalesChoice(Guid.Empty,x.Value,Code:x.Key)).OrderBy(x=>x.Label).ToArray();
         var state=owner.Choice("Indian state / UT",states,states.FirstOrDefault(x=>x.Code==input.StateCode),
-            nameof(SalesChoice.Label),searchable:true);
+            nameof(SalesChoice.Label),panel:compact,searchable:true);
         fields.Add(nameof(input.StateCode),state);
-        var stateName=Field(nameof(input.StateName),"State or province outside India",input.StateName,120);
+        var stateCode=owner.Text("State code",input.StateCode,2,locked:true,panel:compact);
+        fields.Add("DisplayedStateCode",stateCode);
+        fields.Add("DisplayedGstin",owner.Text("GSTIN",selected.Gstin,15,locked:true,panel:compact));
         var postal=Field(nameof(input.PostalCode),"PIN / postal code",input.PostalCode,20);
+        fields.Add("DisplayedPan",owner.Text("PAN number",selected.Pan,10,locked:true,panel:compact));
         var mobile=Field(nameof(input.Mobile),"Mobile",input.Mobile,50);
-        var email=Field(nameof(input.Email),"Email",input.Email,160);
+        foreach(var field in fields.Values) owner.UseHorizontalLabel(field);
         var editorActions=new WrapPanel();
         editor.Children.Add(editorActions);
+        inlineEditors[billing]=(existing?.Id,fields.Values.ToArray());
         var refreshAfterConflict=false;
-        owner.Save(async ()=>
+        var saveButton=owner.Save(async ()=>
         {
-            var proposal=input with {Label=label.Text,RecipientName=recipient.Text,Organization=organization.Text,Line1=line1.Text,
-                Line2=line2.Text,Landmark=landmark.Text,Locality=locality.Text,City=city.Text,District=district.Text,
-                Country=country.Text,StateCode=(state.SelectedItem as SalesChoice)?.Code,StateName=stateName.Text,
-                PostalCode=postal.Text,Mobile=mobile.Text,Email=email.Text};
+            var proposal=input with {RecipientName=recipient.Text,Line1=line1.Text,City=city.Text,
+                StateCode=(state.SelectedItem as SalesChoice)?.Code,
+                PostalCode=postal.Text,Mobile=mobile.Text};
             var validated=CustomerRules.ValidateAddress(proposal);
             ApplyErrors(validated.Errors);
             if(validated.Errors.Count>0) return "Correct the highlighted address fields.";
@@ -261,11 +293,10 @@ internal sealed class SalesInvoiceAddressCards
             }
             if(first is not null) owner.FocusInvalidField(first);
         }
-        foreach(var field in fields.Values.OfType<TextBox>()) field.TextChanged+=(_,_)=>owner.SetFieldError(field,null);
-        state.SelectionChanged+=(_,_)=>owner.SetFieldError(state,null);
-
         var cancel=new Button {Content="Cancel address edit",Margin=new Thickness(4),Padding=new Thickness(9,4,9,4)};
         editorActions.Children.Add(cancel);
+        cancel.IsEnabled=!inline;
+        if(saveButton is not null) saveButton.IsEnabled=!inline;
         cancel.Click+=(_,_) =>
         {
             if(MessageBox.Show(owner,"Discard changes to this address?","Cancel address edit",
@@ -273,15 +304,34 @@ internal sealed class SalesInvoiceAddressCards
             CloseEditor();
             if(refreshAfterConflict) Reload(savedBilling,savedShipping);
         };
-        owner.FocusInvalidField(line1);
+        foreach(var field in fields.Values.OfType<TextBox>().Where(x=>!x.IsReadOnly)) field.TextChanged+=(_,_)=>Edited(field);
+        state.SelectionChanged+=(_,_)=>{stateCode.Text=(state.SelectedItem as SalesChoice)?.Code??"";Edited(state);};
+        if(!inline){Render();owner.FocusInvalidField(line1);}
+
+        void Edited(Control field)
+        {
+            owner.SetFieldError(field,null);
+            if(!IsEditing) BeginEdit();
+            cancel.IsEnabled=true;
+            if(saveButton is not null) saveButton.IsEnabled=true;
+            Render();
+        }
+
+        void BeginEdit()
+        {
+            customerWasEnabled=customer.IsEnabled;
+            savedBilling=BillingId;
+            savedShipping=ShippingId;
+            editingBilling=billing;
+            customer.IsEnabled=false;
+        }
 
         void CloseEditor()
         {
-            owner.RemoveEditorFields(fields.Values);
-            editor.Children.Clear();
+            ClearEditor(billing);
             summary.Visibility=Visibility.Visible;
             customer.IsEnabled=customerWasEnabled;
-            IsEditing=false;
+            editingBilling=null;
             owner.ShowMessage("");
             Render();
             Changed?.Invoke();

@@ -31,8 +31,12 @@ internal static class SalesInvoiceEditor
     internal static void Configure(MeasureEditorDialog dialog,SalesResult data,SalesOptions options,string companyName,
         Func<SalesAction,SalesDraft,IReadOnlyList<SalesProductCompletion>,CancellationToken,Task<SalesResult>> send,
         Action<SalesRow>? finalize,Func<Guid,CancellationToken,Task<SalesResult>> loadAddresses,
-        Func<Guid,long,CustomerAddressDraft,Guid?,CancellationToken,Task<CustomerResult>> saveAddress,bool canEditAddress)
+        Func<Guid,long,CustomerAddressDraft,Guid?,CancellationToken,Task<CustomerResult>> saveAddress,bool canEditAddress,
+        Func<Window,SalesChoice?>? createCustomer)
     {
+        dialog.CompactFields=true;
+        dialog.FontFamily=new System.Windows.Media.FontFamily("Segoe UI");
+        dialog.FontSize=12;
         var draft=data.Draft!;
         var form=options.Form??SalesFormConfiguration.Empty;
         void Apply(string key,Control control)=>dialog.ConfigureField(control,form.Field(key),form.Rules.ContainsKey(key));
@@ -66,9 +70,10 @@ internal static class SalesInvoiceEditor
         },panel:header);
         Apply("SaleIntent",saleType);
         SalesIntent? CurrentSaleType()=>saleType.SelectedIndex switch {0=>SalesIntent.Local,1=>SalesIntent.Interstate,_=>null};
-        var payment=dialog.Choice("Payment mode",new[]{"","Cash","Credit"},entry.PaymentMode,panel:header);
+        var paymentModes=new[]{""}.Concat(options.PaymentModes??SalesInvoicePaymentModes.Read())
+            .Append(entry.PaymentMode).Distinct(StringComparer.Ordinal).ToArray();
+        var payment=dialog.Choice("Payment mode",paymentModes,entry.PaymentMode,panel:header);
         Apply("PaymentMode",payment);
-        if(!options.GraftexEntry && !form.Rules.ContainsKey("PaymentMode")) dialog.ShowConfiguredField(payment,false);
         var isNew=data.Row is null;
         bool MatchesDate(SalesChoice value)=>Date(date) is { } day && SalesOptions.IncludesDate(value,day);
         var availableYears=options.Years.Where(x=>x.Active || x.Id==draft.YearId).ToArray();
@@ -113,19 +118,49 @@ internal static class SalesInvoiceEditor
         };
         date.SelectedDateChanged+=(_,_)=>ReloadSeries();
         var customerPanel=new WrapPanel();
-        var customerCard=Card("CustomerDetails",customerPanel);
+        var customerBody=new StackPanel {Children={customerPanel}};
+        var customerRule=form.Field("CustomerDetails");
+        var customerCard=(Border)dialog.AddConfiguredCard(
+            customerRule.Label=="Customer"?customerRule with {Label="Customer & Addresses"}:customerRule,customerBody);
+        StyleCard(customerCard);
         var customer=Choice("Customer *",options.Customers,draft.CustomerId,customerPanel);
         Apply("CustomerId",customer);
+        customer.MinWidth=230;
+        dialog.UseHorizontalLabel(customer,88);
         var po=dialog.Text(form.Field("PurchaseOrder").Label,Initial("PurchaseOrder",draft.PurchaseOrder),100,panel:customerPanel);
         Apply("PurchaseOrder",po);
+        dialog.UseHorizontalLabel(po,110);
         void UpdatePurchaseOrderVisibility()=>dialog.ShowConfiguredField(po,form.Field("PurchaseOrder").Visible ||
             customer.SelectedItem is SalesChoice {PurchaseOrderRequired:true});
         customer.SelectionChanged+=(_,_)=>UpdatePurchaseOrderVisibility();
         UpdatePurchaseOrderVisibility();
         var addresses=new SalesInvoiceAddressCards(dialog,customer,draft.BillingAddressId,draft.ShippingAddressId,
-            loadAddresses,saveAddress,canEditAddress,form);
+            loadAddresses,saveAddress,canEditAddress,form,
+            data.Row is null && draft.ShippingAddressId is null || entry.ShippingSameAsBilling);
+        customerBody.Children.Add(addresses.Section);
+        if(createCustomer is not null)
+        {
+            var addCustomer=new Button {Content="Add new customer",Margin=new Thickness(0,0,12,10),
+                Padding=new Thickness(9,5,9,5),VerticalAlignment=VerticalAlignment.Top};
+            BillingIcon.Set(addCustomer,"Add new customer","\uE710");
+            addCustomer.SetBinding(UIElement.IsEnabledProperty,new System.Windows.Data.Binding(nameof(UIElement.IsEnabled)) {Source=customer});
+            customerPanel.Children.Insert(1,addCustomer);
+            var customerChoices=options.Customers.ToList();
+            addCustomer.Click+=(_,_) =>
+            {
+                if(createCustomer(dialog) is not { } saved) return;
+                customerChoices.Add(saved);
+                SearchableComboBox.SetSource(customer,customerChoices.OrderBy(choice=>choice.Label).ToArray());
+                customer.SelectedItem=saved;
+            };
+        }
         var notesFields=new WrapPanel();
         var rows=new StackPanel();
+        Grid.SetIsSharedSizeScope(rows,true);
+        var productHeader=new Grid();
+        productHeader.SetResourceReference(Panel.BackgroundProperty,"Palette.InvoiceHeading");
+        rows.Children.Add(productHeader);
+        var productRows=new List<Grid>();
         var editors=new List<LineControls>();
         var preview=new MasterSearch();
         var closed=false;
@@ -150,9 +185,9 @@ internal static class SalesInvoiceEditor
         var add=new Button {Content="Add product",Margin=new Thickness(0,7,8,7),Padding=new Thickness(10,4,10,4)};
         BillingIcon.Set(add,"Add product","\uE710");
         dialog.AddField("",add,lineButtons);
-        lineArea.Children.Add(lineButtons);
-        lineArea.Children.Add(new ScrollViewer {Content=rows,HorizontalScrollBarVisibility=options.GraftexEntry?ScrollBarVisibility.Auto:ScrollBarVisibility.Disabled,
+        lineArea.Children.Add(new ScrollViewer {Content=rows,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=430});
+        lineArea.Children.Add(lineButtons);
         var productCard=Card("Products",lineArea);
         Card("AdditionalDetails",entryLayout=="Modern Compact Billing"?
             new Expander {Header="Order and transport",Content=notesFields}:notesFields);
@@ -176,8 +211,10 @@ internal static class SalesInvoiceEditor
         var weight=Detail("Weight",transport?.Weight,120);
         var carrier=Detail("Carrier",transport?.Carrier,120);
         var orderThrough=dialog.Text(form.Field("OrderThrough").Label,Initial("OrderThrough",transport?.OrderThrough),120,
-            panel:options.GraftexEntry?customerPanel:notesFields);
+            panel:customerPanel);
         Apply("OrderThrough",orderThrough);
+        orderThrough.Width=160;
+        dialog.UseHorizontalLabel(orderThrough,95);
         MeasureEditorDialog.OrderConfigured(customerPanel);
         var privateMark=Detail("PrivateMark",transport?.PrivateMark,120);
         var document=Detail("Document",transport?.Document,120);
@@ -196,14 +233,16 @@ internal static class SalesInvoiceEditor
         Apply("PreparedBy",preparedBy);
         MeasureEditorDialog.OrderConfigured(notesFields);
         dialog.OrderConfiguredSections();
-        dialog.ApplyInvoiceEntryLayout(entryLayout,headerCard,productCard,options.GraftexEntry?customerCard:null,addresses.Section);
+        dialog.ApplyInvoiceEntryLayout(entryLayout,headerCard,productCard,customerCard);
         void Add(SalesLineInput? value,int index)
         {
-            Panel box=options.GraftexEntry?new StackPanel {Orientation=Orientation.Horizontal}:new WrapPanel();
+            var box=new StackPanel {Orientation=Orientation.Horizontal};
             box.Margin=new Thickness(0,4,0,4);
             var requiredOptions=new WrapPanel();
-            var lineCard=new Border {Child=options.GraftexEntry?
-                new StackPanel {Children={box,requiredOptions}}:box,BorderThickness=new Thickness(0,index==0?0:1,0,0)};
+            var productRow=new Grid {Margin=new Thickness(0,2,0,2)};
+            productRows.Add(productRow);
+            var lineCard=new Border {Child=new StackPanel {Children={productRow,requiredOptions}},
+                BorderThickness=new Thickness(0,1,0,0)};
             lineCard.SetResourceReference(Border.BorderBrushProperty,"Palette.GridLine");
             rows.Children.Add(lineCard);
             var number=new TextBlock {Text=(index+1).ToString(CultureInfo.CurrentCulture),Width=26,VerticalAlignment=VerticalAlignment.Center};
@@ -211,7 +250,7 @@ internal static class SalesInvoiceEditor
             var product=Choice("Product search",options.Products,value?.ProductId,box);
             product.Width=230;
             var variant=dialog.Choice<SalesVariantChoice>("Variant",[],null,nameof(SalesVariantChoice.Label),
-                options.GraftexEntry?requiredOptions:box,searchable:true);
+                requiredOptions,searchable:true);
             variant.Width=190;
             void LoadVariants(Guid? keep=null,bool allowDefault=true)
             {
@@ -260,10 +299,10 @@ internal static class SalesInvoiceEditor
             var unit=Choice(Label("Unit","Unit"),Units(value?.ProductId),value?.UnitId??Guid.Empty,box);
             unit.Width=130;
 
-            var quantity=dialog.Text(Label("Quantity","Quantity"),Decimal(value?.Quantity??1),20,panel:box);
+            var quantity=dialog.Text(Label("Quantity","Quantity"),value is null?"":Decimal(value.Quantity),20,panel:box);
             var price=dialog.Text(Label("Rate","Unit price"),value is null?"":Decimal(value.Price),20,panel:box);
-            var percent=dialog.Text(Label("Discount","Discount")+" %",Decimal(value?.DiscountPercent??0),12,panel:box);
-            var fixedDiscount=dialog.Text(Label("Discount","Discount")+" amount",Decimal(value?.DiscountAmount??0),16,panel:box);
+            var percent=dialog.Text(Label("Discount","Discount")+" %",value is null?"":Decimal(value.DiscountPercent),12,panel:box);
+            var fixedDiscount=dialog.Text(Label("Discount","Discount")+" amount",value is null?"":Decimal(value.DiscountAmount),16,panel:box);
             var inclusive=dialog.Choice("Price includes GST",new[]{"No","Yes"},value?.Inclusive==true?"Yes":"No",panel:box);
             var taxable=Display("Taxable",95);
             var gross=Display("Gross amount",95);
@@ -271,16 +310,20 @@ internal static class SalesInvoiceEditor
             var taxAmount=Display("GST amount",95);
             var gst=Display("GST %",85);
             var mapping=dialog.Choice<SalesTaxChoice>("HSN/SAC and GST mapping",[],null,nameof(SalesTaxChoice.Label),
-                options.GraftexEntry?requiredOptions:box,searchable:true);
+                requiredOptions,searchable:true);
             mapping.Width=210;
-            var total=Display("Line total",95);
+            var total=Display("Line amount",105);
+            total.FontWeight=FontWeights.SemiBold;
+            if(!SystemParameters.HighContrast)
+                total.SetResourceReference(Control.BackgroundProperty,"Palette.InvoiceHeading");
             var sgstPercent=Display("SGST %",66);
             var sgstAmount=Display("SGST amount",92);
             var cgstPercent=Display("CGST %",66);
             var cgstAmount=Display("CGST amount",92);
             var igstPercent=Display("IGST %",66);
             var igstAmount=Display("IGST amount",92);
-            var item=new LineControls(product,unit,quantity,price,percent,fixedDiscount,inclusive,hsn,taxable,gst,total,number,mrp,mapping,
+            SalesTaxChoice? resolvedTax=null;
+            var item=new LineControls(value is not null,()=>resolvedTax?.Snapshot,product,unit,quantity,price,percent,fixedDiscount,inclusive,hsn,taxable,gst,total,number,mrp,mapping,
                 gross,appliedDiscount,taxAmount,variant,sgstPercent,sgstAmount,cgstPercent,cgstAmount,igstPercent,igstAmount);
             editors.Add(item);
             void ShowMrpWarning()
@@ -314,6 +357,7 @@ internal static class SalesInvoiceEditor
                 void SetTaxFields()
                 {
                     var chosen=mapping.SelectedItem as SalesTaxChoice??(linked.Length==1?linked[0]:byHsn.Length==1?byHsn[0]:null);
+                    resolvedTax=chosen;
                     var manual=canSelect && chosen is null && byHsn.Length==0 && selected!.ProductKind=="Goods";
                     var keepManual=manual && keepSelection && !gst.IsReadOnly;
                     hsn.IsReadOnly=!manual || !string.IsNullOrWhiteSpace(selected?.Hsn);
@@ -343,6 +387,7 @@ internal static class SalesInvoiceEditor
             mapping.SelectionChanged+=(_,_) =>
             {
                 if(mapping.SelectedItem is not SalesTaxChoice selected) return;
+                resolvedTax=selected;
                 hsn.IsReadOnly=gst.IsReadOnly=true;
                 hsn.IsTabStop=gst.IsTabStop=false;
                 dialog.ShowConfiguredField(gst,form.Field("Gst").Visible);
@@ -357,6 +402,7 @@ internal static class SalesInvoiceEditor
             product.SelectionChanged+=(_,_) =>
             {
                 var selected=product.SelectedItem as SalesChoice;
+                if(selected is not null && string.IsNullOrWhiteSpace(quantity.Text)) quantity.Text="1";
                 SearchableComboBox.SetSource(unit,Units(selected?.Id));
                 unit.SelectedIndex=0;
                 LoadVariants();
@@ -395,9 +441,65 @@ internal static class SalesInvoiceEditor
             if(variant.Items.Count==0 && variant.Parent is Border frame && frame.Parent is FrameworkElement field)
                 field.Visibility=Visibility.Collapsed;
             MeasureEditorDialog.OrderConfigured(box);
-            var remove=new Button {Content="Remove",VerticalAlignment=VerticalAlignment.Center,Padding=new Thickness(8,4,8,4)};
+            var remove=new Button {Width=28,MinHeight=26,VerticalAlignment=VerticalAlignment.Center,
+                HorizontalAlignment=HorizontalAlignment.Center,Padding=new Thickness(4)};
+            BillingIcon.SetIconOnly(remove,"Remove line","\uE74D");
             box.Children.Add(remove);
-            remove.Click+=(_,_)=>{date.SelectedDateChanged-=invoiceDateChanged;editors.Remove(item);rows.Children.Remove(lineCard); for(var i=0;i<editors.Count;i++) editors[i].Number.Text=(i+1).ToString(CultureInfo.CurrentCulture); dialog.MarkChanged();Queue();};
+            var cells=box.Children.Cast<FrameworkElement>().ToArray();
+            box.Children.Clear();
+            for(var column=0;column<cells.Length;column++)
+            {
+                var cell=cells[column];
+                var sharedSize="ProductColumn"+column;
+                productRow.ColumnDefinitions.Add(new ColumnDefinition {Width=GridLength.Auto,SharedSizeGroup=sharedSize});
+                Grid.SetColumn(cell,column);
+                productRow.Children.Add(cell);
+                var caption=cell==number?"#":cell==remove?"Actions":"";
+                if(cell is StackPanel group)
+                {
+                    if(group.Children.OfType<Label>().FirstOrDefault() is { } label)
+                    {
+                        caption=label.Content?.ToString()??"";
+                        if(total.Parent is Border {Parent:StackPanel totalGroup} && group==totalGroup)
+                            caption="Line amount";
+                        group.Children.Remove(label);
+                    }
+                    group.Margin=new Thickness(0,0,5,0);
+                    if(group.Children.OfType<Border>().FirstOrDefault()?.Child is Control input)
+                    {
+                        input.MinHeight=26;
+                        if(input is TextBox text)
+                        {
+                            text.Padding=new Thickness(5,2,5,2);
+                            if(text!=code && text!=sku && text!=name && text!=brand && text!=hsn)
+                                text.TextAlignment=TextAlignment.Right;
+                        }
+                    }
+                }
+                if(index==0 && productHeader.Children.Count<=column)
+                {
+                    var heading=new TextBlock {Text=caption,FontWeight=FontWeights.SemiBold,
+                        Margin=new Thickness(3,5,5,5)};
+                    productHeader.ColumnDefinitions.Add(new ColumnDefinition {Width=GridLength.Auto,SharedSizeGroup=sharedSize});
+                    Grid.SetColumn(heading,column);
+                    productHeader.Children.Add(heading);
+                }
+            }
+            void UpdateRemove()=>remove.IsEnabled=IsUsed(item);
+            UpdateRemove();
+            product.SelectionChanged+=(_,_)=>{UpdateRemove();UpdateAdd();};
+            remove.Click+=(_,_) =>
+            {
+                date.SelectedDateChanged-=invoiceDateChanged;
+                editors.Remove(item);
+                rows.Children.Remove(lineCard);
+                productRows.Remove(productRow);
+                for(var i=0;i<editors.Count;i++) editors[i].Number.Text=(i+1).ToString(CultureInfo.CurrentCulture);
+                EnsureStarterRows();
+                UpdateAdd();
+                dialog.MarkChanged();
+                Queue();
+            };
         }
 
         var recalculate=dialog.FooterButton("Preview invoice");
@@ -409,7 +511,7 @@ internal static class SalesInvoiceEditor
             [nameof(SalesDraft.RegistrationId)]=registration,[nameof(SalesDraft.CustomerId)]=customer,
             ["SaleIntent"]=saleType,
             [nameof(SalesDraft.BillingAddressId)]=addresses.BillingField,[nameof(SalesDraft.ShippingAddressId)]=addresses.ShippingField,
-            [nameof(SalesDraft.Lines)]=add,["PurchaseOrder"]=po,["Reference"]=reference,["Terms"]=terms,["Notes"]=notes,
+            ["PurchaseOrder"]=po,["Reference"]=reference,["Terms"]=terms,["Notes"]=notes,
             ["InternalRemarks"]=internalRemarks,["GoodsReceipt"]=goodsReceipt,["Vehicle"]=vehicle,["Weight"]=weight,
             ["Carrier"]=carrier,["OrderThrough"]=orderThrough,["PrivateMark"]=privateMark,["Document"]=document,["PreparedBy"]=preparedBy
         };
@@ -418,13 +520,28 @@ internal static class SalesInvoiceEditor
         var requireNumbering=false;
         var index=0;
         foreach(var line in draft.Lines??[]) Add(line,index++);
-        add.Click+=(_,_)=>{Add(null,editors.Count);dialog.MarkChanged();Queue();editors[^1].Product.Focus();};
+        EnsureStarterRows();
+        UpdateAdd();
+        add.Click+=(_,_) =>
+        {
+            Add(null,editors.Count);
+            UpdateAdd();
+            editors[^1].Product.Focus();
+        };
+
+        static bool IsUsed(LineControls line)=>line.Existing || Id(line.Product).HasValue;
+        void EnsureStarterRows()
+        {
+            while(editors.Count<5) Add(null,editors.Count);
+        }
+        void UpdateAdd()=>add.IsEnabled=editors.All(line=>Id(line.Product).HasValue);
 
         Control? ResolveField(SalesFieldError issue)
         {
-            if(issue.Line is not int number) return headerFields.GetValueOrDefault(issue.Field);
-            if(number<1 || number>editors.Count) return null;
-            var line=editors[number-1];
+            if(issue.Line is not int number)
+                return issue.Field==nameof(SalesDraft.Lines)?editors[0].Product:headerFields.GetValueOrDefault(issue.Field);
+            var line=editors.Where(IsUsed).ElementAtOrDefault(number-1);
+            if(line is null) return null;
             return issue.Field switch
             {
                 nameof(SalesLineInput.ProductId)=>line.Product,
@@ -485,33 +602,13 @@ internal static class SalesInvoiceEditor
                     Required(addresses.ShippingId.HasValue,nameof(SalesDraft.ShippingAddressId),"Select or add a shipping address.");
                 }
             }
-            Required(editors.Count>0,nameof(SalesDraft.Lines),"Add at least one product line.");
+            Required(editors.Any(IsUsed),nameof(SalesDraft.Lines),"Select at least one product.");
             var lines=new List<SalesLineInput>();
             var completions=new List<SalesProductCompletion>();
-            for(var i=0;i<editors.Count;i++)
+            foreach(var line in editors.Where(IsUsed))
             {
-                var line=editors[i];
-                var n=i+1;
-                var product=Id(line.Product);
-                var quantityOk=Number(line.Quantity,out var qty);
-                var priceOk=Number(line.Price,out var rate);
-                var pctOk=OptionalNumber(line.Percent,out var pct);
-                var discountOk=OptionalNumber(line.Discount,out var amount);
-                Required(product.HasValue,nameof(SalesLineInput.ProductId),"Select a product.",n);
-                var selectedVariant=line.Variant.SelectedItem as SalesVariantChoice;
-                if(product.HasValue && (options.Variants??[]).Any(x=>x.ProductId==product && x.Active))
-                    Required(selectedVariant is {Active:true},nameof(SalesLineInput.ProductVariantId),"Select an active variant.",n);
-                Required(quantityOk,nameof(SalesLineInput.Quantity),"Enter a numeric quantity.",n);
-                Required(priceOk,nameof(SalesLineInput.Price),"Enter a numeric unit price for the selected unit.",n);
-                Required(pctOk,nameof(SalesLineInput.DiscountPercent),"Enter a numeric percentage or leave blank.",n);
-                Required(discountOk,nameof(SalesLineInput.DiscountAmount),"Enter a numeric amount or leave blank.",n);
-                var unitId=Id(line.Unit);
-                decimal? manualGst=null;
-                if(!line.Gst.IsReadOnly && Number(line.Gst,out var enteredGst)) manualGst=enteredGst;
-                var input=new SalesLineInput(product.GetValueOrDefault(),unitId==Guid.Empty?null:unitId,
-                    quantityOk?qty:1,priceOk?rate:0,line.Inclusive.SelectedItem as string=="Yes",pctOk?pct:0,discountOk?amount:0,
-                    selectedVariant?.Id,line.Gst.IsReadOnly?null:line.Hsn.Text.Trim(),manualGst);
-                issues.AddRange(SalesCalculation.ValidateLine(input,n,validateSubtotal:quantityOk && priceOk));
+                var n=lines.Count+1;
+                var input=ReadLine(line,n,issues);
                 lines.Add(input);
                 decimal? enteredMrp=null;
                 if(!line.Mrp.IsReadOnly && !string.IsNullOrWhiteSpace(line.Mrp.Text))
@@ -534,7 +631,66 @@ internal static class SalesInvoiceEditor
                 PurchaseOrderDate:Date(poDate),Reference:reference.Text,Terms:terms.Text,DueDate:Date(due),Notes:notes.Text,InternalRemarks:internalRemarks.Text,Lines:lines,
                 Transport:new(goodsReceipt.Text.Trim(),vehicle.Text.Trim(),weight.Text.Trim(),carrier.Text.Trim(),orderThrough.Text.Trim(),
                     privateMark.Text.Trim(),document.Text.Trim(),options.PreparedBy??"",distance.Text.Trim(),transportId.Text.Trim()),
-                EntryDetails:new(CurrentSaleType(),payment.SelectedItem as string??"",tcs.Text.Trim(),reversal.Text.Trim(),ern.Text.Trim())),issues,completions);
+                EntryDetails:new(CurrentSaleType(),payment.SelectedItem as string??"",tcs.Text.Trim(),reversal.Text.Trim(),ern.Text.Trim(),
+                    addresses.ShippingSameAsBilling)),issues,completions);
+        }
+
+        SalesLineInput ReadLine(LineControls line,int n,List<SalesFieldError> issues)
+        {
+            void Required(bool valid,string field,string message)
+            {
+                if(!valid) issues.Add(new(field,message,n));
+            }
+            var product=Id(line.Product);
+            var quantityOk=Number(line.Quantity,out var qty);
+            var priceOk=Number(line.Price,out var rate);
+            var pctOk=OptionalNumber(line.Percent,out var pct);
+            var discountOk=OptionalNumber(line.Discount,out var amount);
+            Required(product.HasValue,nameof(SalesLineInput.ProductId),"Select a product.");
+            var selectedVariant=line.Variant.SelectedItem as SalesVariantChoice;
+            if(product.HasValue && (options.Variants??[]).Any(x=>x.ProductId==product && x.Active))
+                Required(selectedVariant is {Active:true},nameof(SalesLineInput.ProductVariantId),"Select an active variant.");
+            Required(quantityOk,nameof(SalesLineInput.Quantity),"Enter a numeric quantity.");
+            Required(priceOk,nameof(SalesLineInput.Price),"Enter a numeric unit price for the selected unit.");
+            Required(pctOk,nameof(SalesLineInput.DiscountPercent),"Enter a numeric percentage or leave blank.");
+            Required(discountOk,nameof(SalesLineInput.DiscountAmount),"Enter a numeric amount or leave blank.");
+            var unitId=Id(line.Unit);
+            decimal? manualGst=null;
+            if(!line.Gst.IsReadOnly && Number(line.Gst,out var enteredGst)) manualGst=enteredGst;
+            var input=new SalesLineInput(product.GetValueOrDefault(),unitId==Guid.Empty?null:unitId,
+                quantityOk?qty:1,priceOk?rate:0,line.Inclusive.SelectedItem as string=="Yes",pctOk?pct:0,discountOk?amount:0,
+                selectedVariant?.Id,line.Gst.IsReadOnly?null:line.Hsn.Text.Trim(),manualGst);
+            issues.AddRange(SalesCalculation.ValidateLine(input,n,validateSubtotal:quantityOk && priceOk));
+            return input;
+        }
+
+        (AppliedTaxSnapshot? Tax,SalesAmounts? Amounts) EstimateLine(LineControls row,SalesIntent? intent)
+        {
+            if(!IsUsed(row) || intent is null || Date(date) is not DateOnly day) return (null,null);
+            var issues=new List<SalesFieldError>();
+            var input=ReadLine(row,1,issues);
+            if(issues.Count!=0) return (null,null);
+
+            var rate=row.TaxProfile();
+            if(rate is null && input.ManualGstRate is >0 and <=100 && input.ManualGstRate is decimal manual &&
+                decimal.Round(manual,4)==manual && input.ManualHsn is { } code &&
+                code.Length is 2 or 4 or 6 or 8 && code.All(char.IsAsciiDigit))
+            {
+                rate=new(Guid.Empty,"HSN",code,"Manual invoice tax entry",Guid.Empty,Guid.Empty,"Manual",day,
+                    TaxTreatment.Taxable,manual,manual/2m,manual/2m,manual,null,0,day,"Invoice only");
+            }
+            if(rate is not {Type:"HSN"} || rate.Treatment==TaxTreatment.ZeroRated) return (null,null);
+            var interstate=intent==SalesIntent.Interstate;
+            var split=new AppliedTaxSnapshot(rate,interstate?GstJurisdiction.Interstate:GstJurisdiction.IntraState,
+                "Draft estimate",0,interstate?0:rate.Cgst,interstate?0:rate.Sgst,interstate?rate.Igst:0,0,rate.Cess);
+            return (split,SalesCalculation.Calculate(input,split));
+        }
+
+        void RefreshProductHeader()
+        {
+            for(var column=0;column<productHeader.Children.Count;column++)
+                productHeader.Children[column].Visibility=productRows.Any(row=>row.Children[column].Visibility==Visibility.Visible)
+                    ?Visibility.Visible:Visibility.Collapsed;
         }
 
         void Queue(bool wait=true)
@@ -573,25 +729,28 @@ internal static class SalesInvoiceEditor
         }
         void ShowCalculated(SalesInvoiceSnapshot? snapshot,string error)
         {
-            var actualIntent=snapshot?.Draft.EntryDetails?.Intent;
-            summary.Text=snapshot is not null?Summary(snapshot.Amounts,form,entry:true,
-                intent:options.GraftexEntry?actualIntent:null):error;
+            var actualIntent=snapshot?.Draft.EntryDetails?.Intent??CurrentSaleType();
+            var estimated=new List<SalesAmounts>();
+            var populated=editors.Count(IsUsed);
+            var calculatedIndex=0;
             for(var i=0;i<editors.Count;i++)
             {
-                var line=snapshot?.Lines.ElementAtOrDefault(i);
+                var line=IsUsed(editors[i])?snapshot?.Lines.ElementAtOrDefault(calculatedIndex):null;
+                if(IsUsed(editors[i])) calculatedIndex++;
                 if(line is not null && editors[i].Hsn.IsReadOnly) editors[i].Hsn.Text=line.Tax.Rate.Code;
-                var split=line?.Tax;
-                var amounts=line?.Amounts;
-                if(options.GraftexEntry && split is not null)
+                var (split,amounts)=line is null?EstimateLine(editors[i],actualIntent):(line.Tax,line.Amounts);
+                if(amounts is not null) estimated.Add(amounts);
+                if(options.GraftexEntry)
                 {
-                    var interstate=split.Jurisdiction==GstJurisdiction.Interstate;
+                    var interstate=actualIntent==SalesIntent.Interstate;
+                    var local=actualIntent==SalesIntent.Local;
                     var row=editors[i];
                     dialog.ShowConfiguredField(row.IgstPercent,interstate && form.Field("LineIgstPercent").Visible);
                     dialog.ShowConfiguredField(row.IgstAmount,interstate && form.Field("LineIgstAmount").Visible);
-                    dialog.ShowConfiguredField(row.SgstPercent,!interstate && form.Field("LineSgstPercent").Visible);
-                    dialog.ShowConfiguredField(row.SgstAmount,!interstate && form.Field("LineSgstAmount").Visible);
-                    dialog.ShowConfiguredField(row.CgstPercent,!interstate && form.Field("LineCgstPercent").Visible);
-                    dialog.ShowConfiguredField(row.CgstAmount,!interstate && form.Field("LineCgstAmount").Visible);
+                    dialog.ShowConfiguredField(row.SgstPercent,local && form.Field("LineSgstPercent").Visible);
+                    dialog.ShowConfiguredField(row.SgstAmount,local && form.Field("LineSgstAmount").Visible);
+                    dialog.ShowConfiguredField(row.CgstPercent,local && form.Field("LineCgstPercent").Visible);
+                    dialog.ShowConfiguredField(row.CgstAmount,local && form.Field("LineCgstAmount").Visible);
                 }
                 editors[i].SgstPercent.Text=split?.SgstPercentage.ToString("0.##")??"";
                 editors[i].SgstAmount.Text=amounts?.Sgst.ToString("N2")??"";
@@ -606,6 +765,11 @@ internal static class SalesInvoiceEditor
                 editors[i].AppliedDiscount.Text=amounts?.Discount.ToString("N2")??"";
                 editors[i].TaxAmount.Text=amounts?.Tax.ToString("N2")??"";
             }
+            RefreshProductHeader();
+            var displayIntent=options.GraftexEntry?actualIntent:null;
+            summary.Text=snapshot is not null?Summary(snapshot.Amounts,form,entry:true,intent:displayIntent):
+                estimated.Count==0?error:estimated.Count<populated?$"Calculated {estimated.Count} of {populated} product lines.":
+                "Draft estimate · "+Summary(SalesCalculation.Sum(estimated),form,entry:true,intent:displayIntent);
         }
         recalculate.Click+=(_,_)=>Queue(false);
         addresses.Changed+=()=>Queue();
@@ -669,7 +833,7 @@ internal static class SalesInvoiceEditor
         $"{Label("RoundOff","Round off")} {a.RoundOff:N2}"+
         (entry && form?.Field("GrandTotal").Visible==false?"":
             $" · {form?.Caption("GrandTotal",Label("Total","Grand total"))??Label("Total","Grand total")} INR {a.Total:N2}");
-    private sealed record LineControls(ComboBox Product,ComboBox Unit,TextBox Quantity,TextBox Price,TextBox Percent,TextBox Discount,
+    private sealed record LineControls(bool Existing,Func<TaxSnapshot?> TaxProfile,ComboBox Product,ComboBox Unit,TextBox Quantity,TextBox Price,TextBox Percent,TextBox Discount,
         ComboBox Inclusive,TextBox Hsn,TextBox Taxable,TextBox Gst,TextBox Total,TextBlock Number,TextBox Mrp,ComboBox Mapping,
         TextBox Gross,TextBox AppliedDiscount,TextBox TaxAmount,ComboBox Variant,
         TextBox SgstPercent,TextBox SgstAmount,TextBox CgstPercent,TextBox CgstAmount,TextBox IgstPercent,TextBox IgstAmount);

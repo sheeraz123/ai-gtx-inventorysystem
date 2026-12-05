@@ -537,7 +537,15 @@ public sealed partial class SalesInvoiceViewModel(SalesInvoiceService service,Cu
                 if(result.Outcome==CustomerOutcome.SessionRequired) Accept(new(CompanyOutcome.SessionRequired));
                 return result;
             },
-            access.Allows("Customer.View",current) && access.Allows("Customer.Edit",current));
+            access.Allows("Customer.View",current) && access.Allows("Customer.Edit",current),
+            access.Allows("Customer.View",current) && access.Allows("Customer.Create",current)
+                ? owner=>SalesInvoiceCustomerDialog.Show(owner,access.Allows("Customer.CreditEdit",current),async (draft,acknowledge)=>
+                {
+                    if(version!=generation) return new(CustomerOutcome.CompanyChanged);
+                    var result=await Task.Run(()=>customers.CreateCustomerAsync(current,draft,acknowledge));
+                    if(result.Outcome==CustomerOutcome.SessionRequired) Accept(new(CompanyOutcome.SessionRequired));
+                    return result;
+                }):null);
             dialog.ShowDialog();
             if(finalize is not null && version==generation) await FinalizeRecordAsync(current,finalize,version);
         }

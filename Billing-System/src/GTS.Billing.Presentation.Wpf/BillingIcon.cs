@@ -9,6 +9,13 @@ internal static class BillingIcon
 {
     private static readonly FontFamily Symbols=new("Segoe MDL2 Assets");
 
+    internal static void SetIconOnly(Button button,string label,string glyph)
+    {
+        AutomationProperties.SetName(button,label);
+        button.ToolTip=label;
+        button.Content=new TextBlock {Text=glyph,FontFamily=Symbols,VerticalAlignment=VerticalAlignment.Center};
+    }
+
     internal static void Set(Button button,string label,string glyph)
     {
         AutomationProperties.SetName(button,label.Replace("_","",StringComparison.Ordinal));
