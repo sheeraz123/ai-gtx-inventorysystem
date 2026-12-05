@@ -102,6 +102,7 @@
   <Border DockPanel.Dock="Bottom" Background="#FFF2CC" Padding="16"><StackPanel>
    <TextBlock Text="{Binding DevelopmentWarning}" Foreground="#332610" TextWrapping="Wrap" />
    <TextBlock x:Name="DiagnosticsStatus" Text="{Binding DiagnosticsWarning}" Foreground="#332610" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+   <TextBlock x:Name="BackupWarning" Foreground="#332610" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
   </StackPanel></Border>
   <Border x:Name="NavigationHost" DockPanel.Dock="Top" Background="{DynamicResource Palette.Surface}" BorderBrush="{DynamicResource Palette.GridLine}" BorderThickness="0,0,0,1" Padding="12,4">
    <DockPanel>
@@ -165,6 +166,11 @@
   <local:CustomerImportView x:Name="CustomerImportPanel" Visibility="Collapsed"/>
   <local:SecurityAdministrationView x:Name="SecurityPanel" Visibility="Collapsed" />
   <local:SettingsView x:Name="SettingsPanel" Visibility="Collapsed"/>
+  <StackPanel x:Name="BackupPanel" Visibility="Collapsed" Margin="16">
+   <TextBlock Text="Backup Management" FontSize="24" FontWeight="SemiBold"/>
+   <Button x:Name="OpenBackupManagement" Content="Open Backup Management" Style="{StaticResource PrimaryBillingButton}"
+           Margin="0,12,0,0" HorizontalAlignment="Left"/>
+  </StackPanel>
   </Grid>
  </DockPanel>
  </Grid>

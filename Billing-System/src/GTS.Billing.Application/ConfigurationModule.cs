@@ -31,7 +31,7 @@ public static class ConfigurationModule
         ("tax","GST Rate Master"),("taxassignments","Classification rate assignments"),("financialyear","Financial Year Master"),
         ("documentseries","Document Series Master"),("price","Price List"),("payment","Payment Terms"),
         ("quotation","Quotation"),("proforma","Proforma Invoice"),("invoice","Sales Invoice"),("retail","Retail Invoice"),
-        ("credit","Credit Note"),("debit","Debit Note"),("users","User Management"),("backup","Backup and Restore"),("settings","Settings")
+        ("credit","Credit Note"),("debit","Debit Note"),("users","User Management"),("backup","Backup Management"),("settings","Settings")
     ];
     private static readonly (string Code,string Precision)[] Units=
         [("PCS","0"),("PAIR","0"),("BOX","0"),("KG","3"),("MTR","2"),("LTR","3")];

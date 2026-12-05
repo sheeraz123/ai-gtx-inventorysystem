@@ -71,7 +71,7 @@ public sealed class ShellViewModel : ObservableObject
         new("price", "Price List"), new("payment", "Payment Terms"), new("quotation", "Quotation"),
         new("proforma", "Proforma Invoice"), new("invoice", "Sales Invoice"), new("retail", "Retail Invoice"),
         new("credit", "Credit Note"), new("debit", "Debit Note"), new("reports", "Reports"),
-        new("users", "User Management"), new("backup", "Backup and Restore"), new("settings", "Settings"),
+        new("users", "User Management"), new("backup", "Backup Management"), new("settings", "Settings"),
         new("envelope-printing","Envelope Printing"),new("customer-ledger","Customer Ledger"),
         new("customer-import","Import Customers"),new("customer-import-template","Download Templates"),
         new("customer-import-history","Import History")

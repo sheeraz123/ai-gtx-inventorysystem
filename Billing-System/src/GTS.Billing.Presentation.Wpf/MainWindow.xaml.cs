@@ -43,12 +43,27 @@ public partial class MainWindow : Window
         GTS.Billing.Printing.EnvelopePrintService? envelopePrinter=null,CustomerLedgerService? customerLedger=null,
         CustomerImportWorkspaceService? importWorkspace=null,CustomerImportPreviewService? importPreview=null,
         CustomerImportExecutionService? importExecution=null,CustomerImportHistoryService? importHistory=null,
-        IImportSourceReader? importReader=null,ProductImportExecutor? productImport=null,IApplicationSession? importSession=null)
+        IImportSourceReader? importReader=null,ProductImportExecutor? productImport=null,IApplicationSession? importSession=null,
+        BackupManagementService? backupManagement=null)
     {
         SettingsDisplay.Instance.Apply(ResolvedSettings.Empty);
         InitializeComponent();
         ApplyShellLoginColors();
         DataContext = viewModel;
+        SettingsPanel.DatabaseBackupButton.Click+=OpenBackups;
+        OpenBackupManagement.Click+=OpenBackups;
+        async void OpenBackups(object sender,RoutedEventArgs args)
+        {
+            if(backupManagement is null) return;
+            try
+            {
+                var permissions=await backupManagement.PermissionsAsync(lifetime.Token);
+                if(permissions.Count==0) {MessageBox.Show(this,"Installation-wide backup permission is required.");return;}
+                new BackupManagementWindow(this,backupManagement,permissions).ShowDialog();
+            }
+            catch(Exception error) when(error is not OperationCanceledException)
+            {MessageBox.Show(this,BackupManagementService.Error(error),"Backup Management");}
+        }
         CustomerLedgerPanel.Configure(customerLedger,lifetime.Token);
         if(importWorkspace is not null && importPreview is not null && importExecution is not null &&
             importHistory is not null && importReader is not null)
@@ -191,6 +206,7 @@ public partial class MainWindow : Window
             var isLedger=viewModel.SelectedModule.Code=="customer-ledger";
             var isSecurity=viewModel.SelectedModule.Code=="users";
             var isSettings=viewModel.SelectedModule.Code=="settings";
+            var isBackup=viewModel.SelectedModule.Code=="backup";
             var importCode=viewModel.SelectedModule.Code;
             var isImport=importCode.StartsWith("customer-import",StringComparison.Ordinal);
             var importBatch=requestedImportBatch;
@@ -207,7 +223,8 @@ public partial class MainWindow : Window
             CustomerLedgerPanel.SetOpen(isLedger);
             SecurityPanel.Visibility=isSecurity?Visibility.Visible:Visibility.Collapsed;
             SettingsPanel.Visibility=isSettings?Visibility.Visible:Visibility.Collapsed;
-            PlannedPanel.Visibility = isCompany || isCustomer || isCatalog || isSecurity || isSettings || isUnitBrand || isTax || isNumbering || isSales || isEnvelope || isLedger || isImport ? Visibility.Collapsed : Visibility.Visible;
+            BackupPanel.Visibility=isBackup?Visibility.Visible:Visibility.Collapsed;
+            PlannedPanel.Visibility = isCompany || isCustomer || isCatalog || isSecurity || isSettings || isBackup || isUnitBrand || isTax || isNumbering || isSales || isEnvelope || isLedger || isImport ? Visibility.Collapsed : Visibility.Visible;
             if(isSales && authentication.Page==AuthenticationPage.Shell && sales is not null) await sales.OpenAsync();
             else sales?.Clear();
             if(isNumbering && authentication.Page==AuthenticationPage.Shell) await OpenNumberingAsync();
@@ -358,6 +375,8 @@ public partial class MainWindow : Window
 
         void ApplyAccess(AccessSnapshot value)
         {
+            SettingsPanel.DatabaseBackupButton.Visibility=backupManagement is not null && value.CanNavigate("backup")
+                ?Visibility.Visible:Visibility.Collapsed;
             companies?.SetAccess(value);
             customers?.SetAccess(value);
             catalog?.SetAccess(value);
@@ -447,6 +466,12 @@ public partial class MainWindow : Window
         BillingShell.IsEnabled = !authentication.Busy;
         AuthenticationPanel.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
         Regenerate.Visibility = authentication.CanRegenerate ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    internal void NotifyBackupFinished(BackupRun run)
+    {
+        if(run.Type!="Automatic") return;
+        _=Dispatcher.InvokeAsync(()=>BackupWarning.Text=run.Status=="Succeeded"?"":"Automatic backup needs attention. See Backup Management history.");
     }
 
     private void OpenNavigationSubmenu(object sender, System.Windows.Input.MouseEventArgs e)

@@ -80,6 +80,8 @@ public partial class App : System.Windows.Application
                 return;
             }
             var initialize = args.Contains("--initialize-development-database");
+            var scheduledBackup=args is ["--run-scheduled-backup","--installation-id",_];
+            var ownerBackup=args is ["--backup-now-as-installation-owner","--installation-id",_,"--destination",_];
             var smoke = args.Contains("--smoke-test");
             var recovery = args is ["--complete-unit-brand-recovery", _] ? args[1] : null;
             string? path = null;
@@ -99,7 +101,7 @@ public partial class App : System.Windows.Application
                     FinancialYearClosing: args[0] == "--upgrade-financial-year-closing",
                     CustomerImport: args[0] == "--upgrade-customer-import");
             }
-            for (var i = 0; receiptUpgrade is null && recovery is null && i < args.Length; i++)
+            for (var i = 0; !scheduledBackup && !ownerBackup && receiptUpgrade is null && recovery is null && i < args.Length; i++)
             {
                 if (args[i] == "--database" && i + 1 < args.Length)
                     path = args[++i];
@@ -122,6 +124,36 @@ public partial class App : System.Windows.Application
                 throw new InvalidOperationException("A protected development database configuration is required for controlled maintenance.");
             // Dedicated maintenance owns only the database service and the tracked operation lifetime.
             var maintenanceLocation = new ConfiguredDatabaseLocation(selectedPath);
+            if(scheduledBackup || ownerBackup)
+            {
+                var code=0;
+                try
+                {
+                    if(!Guid.TryParseExact(args[2],"D",out var expected) || expected==Guid.Empty)
+                        throw new ArgumentException("An installation ID is required.");
+                    var backup=new DatabaseBackups(maintenanceLocation,new DevelopmentDatabase(maintenanceLocation));
+                    BackupRun? result=null;
+                    await lifetime.RunAsync(token=>Task.Run(async ()=>result=ownerBackup
+                        ?await backup.RunOwnerBackupAsync(expected,args[4],token)
+                        :await backup.RunScheduledAsync(expected,token),token));
+                    if(result is {Status:not "Succeeded"}) code=2;
+                    SafeDiagnostics.Record(result is null?"backup-no-occurrence":code==0?"backup-verified":"backup-failed",
+                        code==0?"Information":"Error");
+                }
+                catch(Exception error) when(error is IOException or InvalidOperationException or UnauthorizedAccessException
+                    or ArgumentException or System.Data.Common.DbException or JsonException)
+                {
+                    code=3;
+                    SafeDiagnostics.Record("backup-worker-unavailable","Error");
+                }
+                catch(Exception)
+                {
+                    code=4;
+                    SafeDiagnostics.Record("backup-worker-failed","Error");
+                }
+                await RequestShutdownAsync(code);
+                return;
+            }
             if (receiptUpgrade is not null)
             {
                 startupStage = "database verification";
@@ -207,6 +239,8 @@ public partial class App : System.Windows.Application
             builder.Services.AddSingleton(lifetime);
             builder.Services.AddSingleton<IApplicationOperationCoordinator>(sp => sp.GetRequiredService<ApplicationLifetime>());
             builder.Services.AddSingleton<DevelopmentDatabase>();
+            builder.Services.AddSingleton<DatabaseBackups>();
+            builder.Services.AddSingleton<BackupManagementService>();
             builder.Services.AddSingleton<DevelopmentDatabaseMaintenance>();
             builder.Services.AddSingleton<IDevelopmentDatabase>(sp => sp.GetRequiredService<DevelopmentDatabase>());
             builder.Services.AddSingleton<IPasswordHasher, Argon2PasswordHasher>();
@@ -317,6 +351,17 @@ public partial class App : System.Windows.Application
             var window = host.Services.GetRequiredService<MainWindow>();
             MainWindow = window;
             if(configured) await window.ConfigureLoginAsync(host.Services.GetRequiredService<SettingsStore>());
+            if(configured && !smoke)
+            {
+                var backups=host.Services.GetRequiredService<DatabaseBackups>();
+                backups.Finished+=window.NotifyBackupFinished;
+                _=lifetime.RunAsync(token=>Task.Run(async ()=>
+                {
+                    try {await backups.RunLoopAsync(token);}
+                    catch(OperationCanceledException) when(token.IsCancellationRequested) { }
+                    catch(Exception) {SafeDiagnostics.Record("backup-scheduler-unavailable","Warning");}
+                },token));
+            }
             if (smoke)
                 window.ContentRendered += (_, _) => Dispatcher.BeginInvoke(new Action(() => RunSmoke(window, auth)), DispatcherPriority.ApplicationIdle);
             window.Show();

@@ -10,6 +10,13 @@ public static class PermissionCatalog
     // The original schema stores module/action pairs. Keep its established action vocabulary.
     public static IReadOnlyList<PermissionDefinition> All { get; } = Array.AsReadOnly<PermissionDefinition>(
     [
+        new("DatabaseBackup.View","Database Backup","database-backup","View"),
+        new("DatabaseBackup.Create","Database Backup","database-backup","Backup"),
+        new("DatabaseBackup.Settings","Database Backup","database-backup","ManageSettings"),
+        new("DatabaseBackup.History","Database Backup","database-backup","ViewReports"),
+        new("DatabaseBackup.Verify","Database Backup","database-backup","Edit"),
+        new("DatabaseBackup.Export","Database Backup","database-backup","Export"),
+        new("DatabaseBackup.Retention","Database Backup","database-backup","Cancel"),
         new("Company.View","Company","company","View"),
         new("Company.Edit","Company","company","Edit"),
         new("Company.BankManage","Company","company","SelectBank"),
@@ -218,6 +225,8 @@ public sealed record AccessSnapshot(bool IsSuperAdmin, Guid? CurrentCompanyId, I
              Allows("CustomerCheque.View") || Allows("CustomerAllocation.View") || Allows("CustomerRefund.View") ||
              Allows("CustomerRefundInstrument.View") || Allows("CustomerAdjustment.View") || Allows("CustomerAdjustmentReversal.View") || Allows("RefundAdjustmentHistory.View")),
         "users" => Allows("User.View") || Allows("Role.View") || Allows("SecurityAudit.View"),
+        "backup" => IsSuperAdmin || Companies.Any(company=>company.Permissions.Any(code=>
+            code.StartsWith("DatabaseBackup.",StringComparison.Ordinal))),
         "settings" => true,
         _ => IsSuperAdmin
     };

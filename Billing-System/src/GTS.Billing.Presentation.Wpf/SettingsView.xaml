@@ -9,6 +9,7 @@
  <DockPanel Margin="16" TextElement.Foreground="{DynamicResource Palette.Text}">
   <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
    <TextBlock Text="{DynamicResource Display.Settings.Title}" FontSize="26" FontWeight="SemiBold"/>
+   <Button x:Name="DatabaseBackupButton" Content="Backup Management" HorizontalAlignment="Left" Visibility="Collapsed"/>
    <TextBlock Text="{Binding CompanyLabel}" Margin="0,4,0,0" FontWeight="SemiBold"/>
    <local:NoticeBanner Text="{Binding Message}" Margin="0,4" />
    <ProgressBar Height="4" IsIndeterminate="True" Visibility="{Binding Busy,Converter={StaticResource Visible}}"/>
