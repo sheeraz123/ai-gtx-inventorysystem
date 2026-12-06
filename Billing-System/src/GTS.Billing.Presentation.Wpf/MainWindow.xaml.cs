@@ -44,12 +44,34 @@ public partial class MainWindow : Window
         CustomerImportWorkspaceService? importWorkspace=null,CustomerImportPreviewService? importPreview=null,
         CustomerImportExecutionService? importExecution=null,CustomerImportHistoryService? importHistory=null,
         IImportSourceReader? importReader=null,ProductImportExecutor? productImport=null,IApplicationSession? importSession=null,
-        BackupManagementService? backupManagement=null)
+        BackupManagementService? backupManagement=null,BusinessDashboardService? businessDashboard=null)
     {
         SettingsDisplay.Instance.Apply(ResolvedSettings.Empty);
         InitializeComponent();
         ApplyShellLoginColors();
         DataContext = viewModel;
+        BusinessDashboardPanel.Configure(businessDashboard,backupManagement);
+        AccessSnapshot dashboardAccess=AccessSnapshot.Denied;
+        (string Target,BusinessDashboardData? Data,BusinessDashboardSelection? Selection)? dashboardNavigation=null;
+        BusinessDashboardPanel.OpenDestination=(action,data,selection)=>
+        {
+            if(action!="backup" && data is not null && data.CompanyId!=dashboardAccess.CurrentCompanyId)
+            {
+                MessageBox.Show(this,"Switch the active company in Company Master before opening its operational records.","Business Dashboard");
+                return;
+            }
+            var code=action switch
+            {
+                "sales"=>"invoice","catalog"=>"product","customers"=>"customer","backup"=>"backup","settings"=>"settings",
+                _=>"customer-ledger"
+            };
+            var module=viewModel.Modules.Single(item=>item.Code==code);
+            if(!viewModel.CanNavigate(module))
+            {MessageBox.Show(this,"Your permissions do not allow this destination.","Business Dashboard");return;}
+            dashboardNavigation=(action,data,selection);
+            viewModel.NavigateCommand.Execute(module);
+            if(viewModel.SelectedModule!=module) dashboardNavigation=null;
+        };
         SettingsPanel.DatabaseBackupButton.Click+=OpenBackups;
         OpenBackupManagement.Click+=OpenBackups;
         async void OpenBackups(object sender,RoutedEventArgs args)
@@ -207,6 +229,10 @@ public partial class MainWindow : Window
             var isSecurity=viewModel.SelectedModule.Code=="users";
             var isSettings=viewModel.SelectedModule.Code=="settings";
             var isBackup=viewModel.SelectedModule.Code=="backup";
+            var isBusiness=viewModel.SelectedModule==viewModel.Dashboard && dashboardAccess.Allows("BusinessDashboard.View") &&
+                businessDashboard is not null;
+            var dashboardTarget=dashboardNavigation;
+            dashboardNavigation=null;
             var importCode=viewModel.SelectedModule.Code;
             var isImport=importCode.StartsWith("customer-import",StringComparison.Ordinal);
             var importBatch=requestedImportBatch;
@@ -224,7 +250,9 @@ public partial class MainWindow : Window
             SecurityPanel.Visibility=isSecurity?Visibility.Visible:Visibility.Collapsed;
             SettingsPanel.Visibility=isSettings?Visibility.Visible:Visibility.Collapsed;
             BackupPanel.Visibility=isBackup?Visibility.Visible:Visibility.Collapsed;
-            PlannedPanel.Visibility = isCompany || isCustomer || isCatalog || isSecurity || isSettings || isBackup || isUnitBrand || isTax || isNumbering || isSales || isEnvelope || isLedger || isImport ? Visibility.Collapsed : Visibility.Visible;
+            PlannedPanel.Visibility = isCompany || isCustomer || isCatalog || isSecurity || isSettings || isBackup || isBusiness || isUnitBrand || isTax || isNumbering || isSales || isEnvelope || isLedger || isImport ? Visibility.Collapsed : Visibility.Visible;
+            if(isBusiness && authentication.Page==AuthenticationPage.Shell) _=BusinessDashboardPanel.OpenAsync();
+            else BusinessDashboardPanel.Close();
             if(isSales && authentication.Page==AuthenticationPage.Shell && sales is not null) await sales.OpenAsync();
             else sales?.Clear();
             if(isNumbering && authentication.Page==AuthenticationPage.Shell) await OpenNumberingAsync();
@@ -250,6 +278,29 @@ public partial class MainWindow : Window
                 await CustomerImportPanel.OpenAsync(importCode);
                 if(importBatch is Guid batch && viewModel.SelectedModule.Code==importCode)
                     await CustomerImportPanel.OpenHistoryBatchAsync(batch);
+            }
+            if(dashboardTarget is { } shortcut && authentication.Page==AuthenticationPage.Shell)
+            {
+                if(isSales && shortcut.Data is {} range && sales is not null && viewModel.SelectedModule.Code=="invoice")
+                {
+                    sales.From=range.From.ToDateTime(TimeOnly.MinValue);
+                    sales.To=range.To.ToDateTime(TimeOnly.MinValue);
+                    if(shortcut.Selection?.Id is Guid buyer)
+                        sales.Customer=sales.Customers.FirstOrDefault(choice=>choice.Id==buyer);
+                }
+                if(isCustomer && shortcut.Selection?.Id is Guid customer && customers is not null &&
+                    viewModel.SelectedModule.Code=="customer") await customers.OpenDashboardCustomerAsync(customer);
+                if(isCatalog && shortcut.Target=="catalog" && shortcut.Selection?.Id is Guid product && catalog is not null &&
+                    viewModel.SelectedModule.Code=="product") await catalog.OpenDashboardProductAsync(product);
+                if(isSettings && shortcut.Target=="settings" && settings is not null && viewModel.SelectedModule.Code=="settings")
+                    settings.Section=settings.Sections.FirstOrDefault(section=>section.Name==SettingsRegistry.BusinessDashboard)??settings.Section;
+                if(isLedger && viewModel.SelectedModule.Code=="customer-ledger")
+                    CustomerLedgerPanel.OpenDashboardSelection(shortcut.Target switch
+                    {
+                        "cheques"=>CustomerLedgerAction.Cheques,"outstanding"=>CustomerLedgerAction.Outstanding,
+                        "receipts"=>CustomerLedgerAction.ReceiptHistory,"approvals"=>CustomerLedgerAction.RefundRequests,
+                        _=>CustomerLedgerAction.Statement
+                    },shortcut.Selection);
             }
         };
         if (companies is not null)
@@ -288,7 +339,14 @@ public partial class MainWindow : Window
                     await RefreshSettingsAsync();
                     await companies.RefreshCurrentAsync();
                     var before=viewModel.SelectedModule;
-                    viewModel.ApplyLandingPage(SettingsDisplay.Current.Get(SettingsRegistry.LandingPage));
+                    viewModel.ApplyLandingPage(dashboardAccess.Allows("BusinessDashboard.View")?"Dashboard":
+                        SettingsDisplay.Current.Get(SettingsRegistry.LandingPage));
+                    if(viewModel.SelectedModule==before && before==viewModel.Dashboard &&
+                        dashboardAccess.Allows("BusinessDashboard.View") && businessDashboard is not null)
+                    {
+                        PlannedPanel.Visibility=Visibility.Collapsed;
+                        _=BusinessDashboardPanel.OpenAsync();
+                    }
                     if(viewModel.SelectedModule!=before) return;
                     if (viewModel.SelectedModule.Code == "company") await companies.RefreshAsync();
                     if (viewModel.SelectedModule.Code == "customer" && customers is not null) await customers.RefreshAsync();
@@ -299,6 +357,7 @@ public partial class MainWindow : Window
                 }
                 else if (authentication.Page != AuthenticationPage.Shell)
                 {
+                    BusinessDashboardPanel.Close();
                     closingShortcutYear=null;
                     numbering?.EndClosingSession();
                     wasSignedIn = false;
@@ -375,6 +434,8 @@ public partial class MainWindow : Window
 
         void ApplyAccess(AccessSnapshot value)
         {
+            dashboardAccess=value;
+            BusinessDashboardPanel.SetAccess(value);
             SettingsPanel.DatabaseBackupButton.Visibility=backupManagement is not null && value.CanNavigate("backup")
                 ?Visibility.Visible:Visibility.Collapsed;
             companies?.SetAccess(value);

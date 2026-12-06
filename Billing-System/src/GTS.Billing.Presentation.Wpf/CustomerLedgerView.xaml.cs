@@ -421,6 +421,26 @@ public partial class CustomerLedgerView : UserControl
     private void Show(CustomerLedgerResult result)=>Notice.Text=result.Message??
         (result.Outcome==CompanyOutcome.Success?"":"The requested ledger operation could not complete.");
 
+    internal void OpenDashboardSelection(CustomerLedgerAction action,BusinessDashboardSelection? target)
+    {
+        if(!open || !access.CanNavigate("customer-ledger")) return;
+        if(target?.Id is Guid id)
+        {
+            var option=new CustomerLedgerOption(id,$"{target.Code} — {target.Name}");
+            Customer.SearchItemsSource=new[]{option};
+            Customer.SelectedItem=option;
+        }
+        SelectSection(action);
+        if(action==CustomerLedgerAction.Cheques && target?.Code is { } number && MayCheque("View"))
+        {
+            ChequeNumberFilter.Text=number;
+            ChequeReceiptFilter.Text=target.Reference??"";
+            _=RefreshChequesAsync();
+        }
+        if(action==CustomerLedgerAction.Outstanding && target?.Id.HasValue==true && OutstandingTab.Visibility==Visibility.Visible)
+            outstandingView.SelectedIndex=(int)OutstandingView.Invoices;
+    }
+
     internal void SelectSection(CustomerLedgerAction action)
     {
         if(!open || busy) return;

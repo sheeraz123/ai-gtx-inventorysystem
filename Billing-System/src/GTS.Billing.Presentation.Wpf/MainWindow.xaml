@@ -166,6 +166,7 @@
   <local:CustomerImportView x:Name="CustomerImportPanel" Visibility="Collapsed"/>
   <local:SecurityAdministrationView x:Name="SecurityPanel" Visibility="Collapsed" />
   <local:SettingsView x:Name="SettingsPanel" Visibility="Collapsed"/>
+  <local:BusinessDashboardView x:Name="BusinessDashboardPanel"/>
   <StackPanel x:Name="BackupPanel" Visibility="Collapsed" Margin="16">
    <TextBlock Text="Backup Management" FontSize="24" FontWeight="SemiBold"/>
    <Button x:Name="OpenBackupManagement" Content="Open Backup Management" Style="{StaticResource PrimaryBillingButton}"

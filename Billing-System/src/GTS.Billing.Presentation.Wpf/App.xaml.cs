@@ -241,6 +241,7 @@ public partial class App : System.Windows.Application
             builder.Services.AddSingleton<DevelopmentDatabase>();
             builder.Services.AddSingleton<DatabaseBackups>();
             builder.Services.AddSingleton<BackupManagementService>();
+            builder.Services.AddSingleton<BusinessDashboardService>();
             builder.Services.AddSingleton<DevelopmentDatabaseMaintenance>();
             builder.Services.AddSingleton<IDevelopmentDatabase>(sp => sp.GetRequiredService<DevelopmentDatabase>());
             builder.Services.AddSingleton<IPasswordHasher, Argon2PasswordHasher>();

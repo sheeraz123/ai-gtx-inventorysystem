@@ -276,6 +276,7 @@ public sealed class CustomerViewModel : ObservableObject,IDisposable
     }
     private Task MovePage(int change)=>Run(async ct=>{page=Math.Max(1,page+change);await Reload(ct);});
     private Task OpenSelected(bool readOnly)=>OpenById(Selected?.Id,readOnly);
+    internal Task OpenDashboardCustomerAsync(Guid id)=>OpenById(id,true);
     private Task OpenById(Guid? id,bool readOnly)=>Run(async ct=>
     {
         if(company is null||id is null) return;

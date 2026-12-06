@@ -102,6 +102,27 @@ public static partial class SettingsRegistry
     private const string BankEdit="Settings.BankEdit";
     private const string PrintEdit="Settings.PrintEdit";
     private const string BusinessEdit="Settings.BusinessDefaultsEdit";
+    public const string BusinessDashboard="Dashboard Settings";
+    private const string DashboardEdit="BusinessDashboard.Settings";
+    public static readonly SettingKey<int> DashboardMonths=Number("Dashboard.PaymentMonths",BusinessDashboard,"Payment inactivity (months)",3,1,36,Company,DashboardEdit);
+    public static readonly SettingKey<int> DashboardMinimum=Number("Dashboard.Minimum",BusinessDashboard,"Minimum outstanding (whole rupees)",0,0,1000000000,Company,DashboardEdit);
+    public static readonly SettingKey<int> DashboardChequeDays=Number("Dashboard.ChequeDays",BusinessDashboard,"Upcoming cheque days",3,0,90,Company,DashboardEdit);
+    public static readonly SettingKey<int> DashboardProductDays=Number("Dashboard.ProductDays",BusinessDashboard,"Product inactivity (days)",90,1,730,Company,DashboardEdit);
+    public static readonly SettingKey<int> DashboardCustomerDays=Number("Dashboard.CustomerDays",BusinessDashboard,"Purchase inactivity (days)",90,1,730,Company,DashboardEdit);
+    public static readonly SettingKey<int> DashboardRows=Number("Dashboard.Rows",BusinessDashboard,"Follow-up rows",10,1,100,Company,DashboardEdit);
+    public static readonly SettingKey<int> DashboardRefresh=Number("Dashboard.Refresh",BusinessDashboard,"Refresh interval (minutes)",5,1,60,Company,DashboardEdit);
+    public static readonly SettingKey<int> DashboardSingle=Number("Dashboard.Single",BusinessDashboard,"Single customer concentration (%)",25,1,100,Company,DashboardEdit);
+    public static readonly SettingKey<int> DashboardTopFive=Number("Dashboard.TopFive",BusinessDashboard,"Top five concentration (%)",60,1,100,Company,DashboardEdit);
+    public static readonly SettingKey<string> DashboardProducts=Choice("Dashboard.Products",BusinessDashboard,"Product ranking limit","10",Company,["5","10","20","50"],DashboardEdit);
+    public static readonly SettingKey<string> DashboardBuyers=Choice("Dashboard.Buyers",BusinessDashboard,"Buyer ranking limit","10",Company,["5","10","20","50"],DashboardEdit);
+    public static readonly string[] DashboardPeriods=["Current financial year","Today","Yesterday","This month","Previous month","Last 30 days","Last 90 days","Last 12 months","Previous financial year","Custom"];
+    public static readonly SettingKey<string> DashboardPeriod=Choice("Dashboard.Period",BusinessDashboard,"Default analysis period",
+        DashboardPeriods[0],Company,DashboardPeriods[..^1],DashboardEdit);
+    public static readonly SettingKey<string> DashboardSort=Choice("Dashboard.Sort",BusinessDashboard,"Customer follow-up sorting","Highest balance",
+        Company,["Highest balance","Longest inactivity","Oldest overdue","Customer"],DashboardEdit);
+    public static readonly SettingKey<bool> DashboardSales=Flag("Dashboard.ShowSales",BusinessDashboard,"Show sales analytics",true,Company,DashboardEdit);
+    public static readonly SettingKey<bool> DashboardFollow=Flag("Dashboard.ShowFollow",BusinessDashboard,"Show customer follow-up",true,Company,DashboardEdit);
+    public static readonly SettingKey<bool> DashboardCheques=Flag("Dashboard.ShowCheques",BusinessDashboard,"Show incoming cheques",true,Company,DashboardEdit);
     public static readonly SettingKey<int> LedgerDownloadDays=Number("Receipts.LedgerDownloadDays",Receipts,
         "Default ledger download range (days)",60,1,3660,Company,BusinessEdit);
     public static readonly SettingKey<string> ReceiptAllocationMethod=Choice("Receipts.AllocationMethod",Receipts,
@@ -239,6 +260,8 @@ public static partial class SettingsRegistry
 
     private static readonly SettingDefinition[] Core=
     [
+        DashboardMonths,DashboardMinimum,DashboardChequeDays,DashboardProductDays,DashboardCustomerDays,DashboardRows,DashboardRefresh,
+        DashboardSingle,DashboardTopFive,DashboardProducts,DashboardBuyers,DashboardPeriod,DashboardSort,DashboardSales,DashboardFollow,DashboardCheques,
         AppTitle,Subtitle,WindowTitle,HomeHeading,Welcome,CompanyDisplay,LandingPage,DateFormat,TimeFormat,NumberFormat,CurrencyFormat,Language,
         Theme,Density,FontScale,SearchDebounce,PageSize,AlternateRows,RowDensity,LedgerDownloadDays,InvoiceTagline,PrintedCompanyName,ShowBank,ShowIfsc,
         ShowBranch,ShowAccountHolder,ShowAccountNumber,ShowPaymentInstructions,InvoiceDateFormat,InvoiceQuantity,InvoiceRate,InvoiceAmount,InvoiceCurrency,Thousands,

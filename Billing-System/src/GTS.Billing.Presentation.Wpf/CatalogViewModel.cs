@@ -419,6 +419,8 @@ public sealed partial class CatalogViewModel(ProductCatalogService service, Unit
         if (Accept(result)) await ReloadContext(ct);
     });
 
+    internal Task OpenDashboardProductAsync(Guid id)=>OpenSelectedAsync(id,true);
+
     private Task OpenSelectedAsync(Guid? id, bool readOnly) => RunAsync(async ct =>
     {
         if (id is null) return;

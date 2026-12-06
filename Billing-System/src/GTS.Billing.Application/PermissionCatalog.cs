@@ -10,6 +10,9 @@ public static class PermissionCatalog
     // The original schema stores module/action pairs. Keep its established action vocabulary.
     public static IReadOnlyList<PermissionDefinition> All { get; } = Array.AsReadOnly<PermissionDefinition>(
     [
+        new("BusinessDashboard.View","Business Dashboard","business-dashboard","View"),
+        new("BusinessDashboard.Export","Business Dashboard","business-dashboard","Export"),
+        new("BusinessDashboard.Settings","Business Dashboard","business-dashboard","ManageSettings"),
         new("DatabaseBackup.View","Database Backup","database-backup","View"),
         new("DatabaseBackup.Create","Database Backup","database-backup","Backup"),
         new("DatabaseBackup.Settings","Database Backup","database-backup","ManageSettings"),

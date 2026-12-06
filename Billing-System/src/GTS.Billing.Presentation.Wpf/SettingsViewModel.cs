@@ -222,7 +222,8 @@ public sealed partial class SettingsViewModel(ApplicationSettingsService service
             options.Insert(1,new(SettingsRegistry.LabelSection));
             if(access.CurrentCompanyId is not null)
                 options.InsertRange(3,new[]{SettingsRegistry.Branding,SettingsRegistry.Bank,SettingsRegistry.Invoice,SettingsRegistry.Sales,
-                    SettingsRegistry.Product,SettingsRegistry.Gst,SettingsRegistry.Printing,SettingsRegistry.Receipts}.Select(x=>new SettingsSection(x)));
+                    SettingsRegistry.Product,SettingsRegistry.Gst,SettingsRegistry.Printing,SettingsRegistry.Receipts,
+                    SettingsRegistry.BusinessDashboard}.Select(x=>new SettingsSection(x)));
             if(access.CurrentCompanyId is not null) options.AddRange(SalesListConfiguration.Sections.Select(x=>new SettingsSection(x)));
         }
         if(access.Allows("Settings.SecurityView")) options.Add(new(SettingsRegistry.Security));
