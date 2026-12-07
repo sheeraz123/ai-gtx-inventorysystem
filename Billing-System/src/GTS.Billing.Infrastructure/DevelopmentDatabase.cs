@@ -73,6 +73,13 @@ public sealed class DevelopmentDatabase(IDatabaseLocation location) : IDevelopme
         // interrupted initialization stays blocked instead of silently starting again.
         if (File.Exists(PathValue) || File.Exists(MarkerPath))
             throw new InvalidOperationException("Development initialization refuses an existing database or marker.");
+        await using var db = CreateContext(PathValue, true);
+        var expected = db.Database.GetMigrations().ToArray();
+        // The reviewed chain includes SQL-authored migrations without a generated model snapshot.
+        // Pin fresh setup to that same reviewed target used by controlled maintenance.
+        if (expected.LastOrDefault() != CustomerImportSchema.MigrationId)
+            throw new InvalidOperationException("The reviewed development initialization target must be updated for this migration chain.");
+
         Directory.CreateDirectory(Path.GetDirectoryName(PathValue)!);
         var id = Guid.NewGuid();
         using (var reservation = new FileStream(MarkerPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -81,13 +88,19 @@ public sealed class DevelopmentDatabase(IDatabaseLocation location) : IDevelopme
         using (new FileStream(PathValue, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
         }
-        await using var db = CreateContext(PathValue, true);
-        await db.Database.MigrateAsync(cancellationToken);
+        await db.Database.MigrateAsync(DevelopmentDatabaseMaintenance.BeforeNumberingMigration, cancellationToken);
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        await DevelopmentDatabaseMaintenance.MigrateNumberingAsync(
+            db, (SqliteConnection)db.Database.GetDbConnection(), cancellationToken);
+        await db.Database.MigrateAsync(CustomerImportSchema.MigrationId, cancellationToken);
+        var applied = (await db.Database.GetAppliedMigrationsAsync(cancellationToken)).ToArray();
+        if (DatabaseStartupException.CompareHistory(expected, applied) is { } mismatch) throw mismatch;
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         db.Add(new Installation { Id = id });
         db.Add(new DatabaseSecurityMetadata { InstallationId = id });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        await VerifyHealthAsync(db, id, cancellationToken);
         var temp = MarkerPath + ".pending";
         await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(new InstallationMarker(id, PathValue, "Ready")), cancellationToken);
         File.Move(temp, MarkerPath, true);
@@ -104,6 +117,12 @@ public sealed class DevelopmentDatabase(IDatabaseLocation location) : IDevelopme
 
     internal async Task VerifyHealthAsync(BillingDbContext db, CancellationToken cancellationToken)
     {
+        var marker = JsonSerializer.Deserialize<InstallationMarker>(await File.ReadAllTextAsync(MarkerPath, cancellationToken))!;
+        await VerifyHealthAsync(db, marker.InstallationId, cancellationToken);
+    }
+
+    private static async Task VerifyHealthAsync(BillingDbContext db, Guid installationId, CancellationToken cancellationToken)
+    {
         await db.Database.OpenConnectionAsync(cancellationToken);
         await using var command = db.Database.GetDbConnection().CreateCommand();
         command.CommandText = "PRAGMA foreign_keys;";
@@ -116,9 +135,8 @@ public sealed class DevelopmentDatabase(IDatabaseLocation location) : IDevelopme
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
             if (await reader.ReadAsync(cancellationToken))
                 throw new DatabaseStartupException(DatabaseStartupProblem.IntegrityFailure);
-        var marker = JsonSerializer.Deserialize<InstallationMarker>(await File.ReadAllTextAsync(MarkerPath, cancellationToken))!;
         var installation = await db.Set<Installation>().SingleAsync(cancellationToken);
-        if (installation.Id != marker.InstallationId || installation.DatabaseMode != "PlaintextDevelopment")
+        if (installation.Id != installationId || installation.DatabaseMode != "PlaintextDevelopment")
             throw new DatabaseStartupException(DatabaseStartupProblem.IdentityMismatch);
     }
 }

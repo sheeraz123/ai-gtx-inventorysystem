@@ -372,7 +372,13 @@ public partial class App : System.Windows.Application
         {
             var notice = StartupFailurePresentation.Describe(error, startupStage);
             SafeDiagnostics.Record(notice.Code, "Error");
-            if (!lifetime.IsStopping && !args.Contains("--smoke-test") && !args.Contains("--initialize-development-database") && !args.Contains("--export-schema"))
+            if (!lifetime.IsStopping && args.Contains("--initialize-development-database"))
+                MessageBox.Show(
+                    $"Development database setup stopped during {startupStage}.\n\n" +
+                    $"{error.GetBaseException().Message}\n\n" +
+                    "Keep any database and installation files created by this attempt for diagnosis.",
+                    "GTS Billing — development setup stopped", MessageBoxButton.OK, MessageBoxImage.Error);
+            else if (!lifetime.IsStopping && !args.Contains("--smoke-test") && !args.Contains("--export-schema"))
                 MessageBox.Show(notice.Message +
                     (SafeDiagnostics.LastOutcome == DiagnosticWriteResult.Written ? "" : "\nDiagnostics are unavailable."),
                     "GTS Billing — startup stopped", MessageBoxButton.OK, MessageBoxImage.Error);

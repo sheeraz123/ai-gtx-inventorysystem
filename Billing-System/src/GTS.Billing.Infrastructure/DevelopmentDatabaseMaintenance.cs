@@ -27,7 +27,8 @@ public sealed partial class DevelopmentDatabaseMaintenance(DevelopmentDatabase d
     private sealed record Marker(Guid InstallationId,string DatabasePath,string State);
     private const string UnitBrandMigration="20261119000800_UnitBrandMaster";
     private const string TaxCatalogMigration="20261119000900_TaxCatalog";
-    private const string NumberingMigration="20261119001000_FinancialYearNumbering";
+    internal const string NumberingMigration="20261119001000_FinancialYearNumbering";
+    internal const string BeforeNumberingMigration=TaxCatalogMigration;
     private const string SalesInvoiceMigration="20261119001100_SalesInvoiceEntry";
     private const string ProductVariantMigration="20261120000100_ProductVariants";
     private const string CustomerLedgerMigration="20261124000200_CustomerLedger";
@@ -727,9 +728,9 @@ public sealed partial class DevelopmentDatabaseMaintenance(DevelopmentDatabase d
         }
     }
 
-    private static async Task MigrateNumberingAsync(BillingDbContext db,SqliteConnection connection,CancellationToken ct)
+    internal static async Task MigrateNumberingAsync(BillingDbContext db,SqliteConnection connection,CancellationToken ct)
     {
-        // OpenExisting uses a non-pooled connection. The caller holds exclusive ownership and a verified backup.
+        // The caller owns the non-pooled connection and holds either a verified backup or a fresh initialization reservation.
         // EF owns the single DDL and history transaction. PRAGMA changes belong outside that transaction.
         await using var command=connection.CreateCommand();
         command.CommandText="PRAGMA foreign_keys=OFF";
